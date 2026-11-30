@@ -32,7 +32,7 @@ describe('google places key paste hygiene', () => {
   it('rejects OpenAI keys pasted into the Google field', () => {
     expect(looksLikeGoogleMapsApiKey('sk-proj-abc123Oj0A')).toBe(false);
     expect(describeGoogleMapsApiKeyProblem('sk-proj-abc123Oj0A')).toMatch(/OpenAI/);
-    expect(looksLikeGoogleMapsApiKey('AIzaSyAMPf6WNkcTYOSvzT_RgS3pJ7EQQl_yRbQ')).toBe(true);
+    expect(looksLikeGoogleMapsApiKey('AIzaSyExampleKeyWithEnoughChars01')).toBe(true);
   });
 });
 

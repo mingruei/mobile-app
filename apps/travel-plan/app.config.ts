@@ -105,7 +105,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.invisibleworkshop.triplo',
-    buildNumber: '6',
+    buildNumber: '7',
     appleTeamId: 'VHX5NF3JWK',
     infoPlist: {
       CFBundleDisplayName: '旅伴 Triplo',
@@ -121,7 +121,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: 'com.invisibleworkshop.triplo',
-    versionCode: 1,
+    versionCode: 2,
     softwareKeyboardLayoutMode: 'resize',
     permissions: ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION'],
     adaptiveIcon: {

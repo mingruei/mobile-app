@@ -13,6 +13,7 @@ import { MapProviderProvider } from './hooks/useMapProvider';
 import { StationGroupsProvider, useStationGroups } from './hooks/useStationGroups';
 import { StationDataProvider, useStations } from './hooks/useStationData';
 import { StationProgressProvider, useStationProgress } from './hooks/useStationProgress';
+import { useAdaptiveLayout } from './hooks/useAdaptiveLayout';
 import { useConditionalPortraitLock } from './hooks/useConditionalPortraitLock';
 import { I18nProvider, useI18n } from './i18n';
 import type { Station, ProgressFilter } from './types/station';
@@ -49,6 +50,7 @@ function AppContent() {
   const { progressMap } = useStationProgress();
   const { groups } = useStationGroups();
   useConditionalPortraitLock();
+  const { isWideLayout, masterPaneWidth } = useAdaptiveLayout();
   const [screen, setScreen] = useState<Screen>('browse');
   const [returnScreen, setReturnScreen] = useState<MainScreen>('browse');
   const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
@@ -231,10 +233,12 @@ function AppContent() {
   };
 
   const isDetailOpen = screen === 'detail' && selectedStation !== null;
+  const isDetailOverlay = isDetailOpen && !isWideLayout;
+  const showDetailInPane = isDetailOpen && isWideLayout;
   const isSettingsOpen = screen === 'settings';
   const isGroupsOpen = screen === 'groups';
   const isRouteOpen = screen === 'route';
-  const isOverlayOpen = isDetailOpen || isSettingsOpen || isGroupsOpen || isRouteOpen;
+  const isOverlayOpen = isDetailOverlay || isSettingsOpen || isGroupsOpen || isRouteOpen;
   const activeMainScreen: MainScreen =
     screen === 'browse' || screen === 'map' ? screen : returnScreen;
 
@@ -267,6 +271,46 @@ function AppContent() {
   const handleBackFromRoutePlan = () => {
     setScreen(returnScreen);
   };
+
+  const browseListHeader = (
+    <BrowseListHeader
+      progressFilter={progressFilter}
+      regionId={regionId}
+      prefecture={prefecture}
+      selectedServices={selectedServices}
+      nameQuery={nameQuery}
+      prefectureOptions={prefectureOptions}
+      groupOptions={groupOptions}
+      groupId={groupFilterId}
+      resultCount={filteredStations.length}
+      onProgressFilterChange={handleProgressFilterChange}
+      onGroupChange={handleGroupFilterChange}
+      onRegionChange={handleRegionChange}
+      onPrefectureChange={handlePrefectureChange}
+      onNameQueryChange={handleNameQueryChange}
+      onServicesChange={handleServicesChange}
+    />
+  );
+
+  const stationList = (
+    <StationList
+      stations={filteredStations}
+      onSelectStation={openStationDetail}
+      ListHeaderComponent={browseListHeader}
+    />
+  );
+
+  const detailScreen =
+    selectedStation != null ? (
+      <StationDetailScreen
+        station={selectedStation}
+        onBack={handleBackFromDetail}
+        onRequestUpload={(kind) =>
+          setDetailUploadPicker({ stationId: selectedStation.id, kind })
+        }
+        onRegisterUpload={registerDetailUploadHandler}
+      />
+    ) : null;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
@@ -313,45 +357,32 @@ function AppContent() {
             </View>
           ) : null}
 
-          {activeMainScreen === 'browse' ? (
-            <StationList
-              stations={filteredStations}
-              onSelectStation={openStationDetail}
-              ListHeaderComponent={
-                <BrowseListHeader
-                  progressFilter={progressFilter}
-                  regionId={regionId}
-                  prefecture={prefecture}
-                  selectedServices={selectedServices}
-                  nameQuery={nameQuery}
-                  prefectureOptions={prefectureOptions}
-                  groupOptions={groupOptions}
-                  groupId={groupFilterId}
-                  resultCount={filteredStations.length}
-                  onProgressFilterChange={handleProgressFilterChange}
-                  onGroupChange={handleGroupFilterChange}
-                  onRegionChange={handleRegionChange}
-                  onPrefectureChange={handlePrefectureChange}
-                  onNameQueryChange={handleNameQueryChange}
-                  onServicesChange={handleServicesChange}
-                />
-              }
-            />
+          {isWideLayout ? (
+            <View style={styles.wideBody}>
+              <View style={[styles.masterPane, { width: masterPaneWidth }]}>{stationList}</View>
+              <View style={styles.detailPane}>
+                {showDetailInPane && detailScreen ? (
+                  detailScreen
+                ) : activeMainScreen === 'map' ? (
+                  <StationMap stations={filteredStations} onSelectStation={openStationDetail} />
+                ) : (
+                  <View style={styles.widePlaceholder}>
+                    <Text style={styles.widePlaceholderTitle}>{t('app.wideLayoutSelectStation')}</Text>
+                    <Text style={styles.widePlaceholderHint}>{t('app.wideLayoutMapHint')}</Text>
+                  </View>
+                )}
+              </View>
+            </View>
+          ) : activeMainScreen === 'browse' ? (
+            stationList
           ) : (
             <StationMap stations={filteredStations} onSelectStation={openStationDetail} />
           )}
         </View>
 
-        {isDetailOpen ? (
+        {isDetailOverlay && detailScreen ? (
           <SafeAreaView style={styles.detailLayer} edges={['top', 'left', 'right', 'bottom']}>
-            <StationDetailScreen
-              station={selectedStation}
-              onBack={handleBackFromDetail}
-              onRequestUpload={(kind) =>
-                setDetailUploadPicker({ stationId: selectedStation.id, kind })
-              }
-              onRegisterUpload={registerDetailUploadHandler}
-            />
+            {detailScreen}
           </SafeAreaView>
         ) : null}
 
@@ -435,6 +466,41 @@ const styles = StyleSheet.create({
   },
   mainContent: {
     flex: 1,
+  },
+  wideBody: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  masterPane: {
+    flexShrink: 0,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderRightColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  detailPane: {
+    flex: 1,
+    minWidth: 0,
+    backgroundColor: colors.background,
+  },
+  widePlaceholder: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+    gap: 10,
+  },
+  widePlaceholderTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: colors.text,
+    textAlign: 'center',
+    lineHeight: 24,
+  },
+  widePlaceholderHint: {
+    fontSize: 14,
+    color: colors.textMuted,
+    textAlign: 'center',
+    lineHeight: 20,
   },
   detailLayer: {
     ...StyleSheet.absoluteFillObject,

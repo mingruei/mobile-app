@@ -12,7 +12,7 @@ const isProductionBuild = process.env.EAS_BUILD_PROFILE === 'production';
 const config: ExpoConfig = {
   name: '日本道之駅磁鐵收集帳',
   slug: 'michi-no-eki-magnets',
-  version: '1.1.0',
+  version: '1.2.0',
   orientation: 'default',
   icon: './assets/icon.png',
   userInterfaceStyle: 'light',
@@ -70,7 +70,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.michinoeki.magnets',
-    buildNumber: '16',
+    buildNumber: '17',
     infoPlist: {
       NSLocationWhenInUseUsageDescription: permissionMessages.location,
       NSLocationAlwaysUsageDescription: permissionMessages.location,
@@ -80,12 +80,12 @@ const config: ExpoConfig = {
       LSApplicationQueriesSchemes: ['comgooglemaps', 'comgooglemapsurl', 'mailto'],
       ITSAppUsesNonExemptEncryption: false,
       UIApplicationSceneManifest: {
-        UIApplicationSupportsMultipleScenes: false,
+        UIApplicationSupportsMultipleScenes: true,
         UISceneConfigurations: {
           UIWindowSceneSessionRoleApplication: [
             {
               UISceneConfigurationName: 'Default Configuration',
-              UISceneDelegateClassName: '$(PRODUCT_MODULE_NAME).SceneDelegate',
+              UISceneDelegateClassName: 'SceneDelegate',
             },
           ],
         },

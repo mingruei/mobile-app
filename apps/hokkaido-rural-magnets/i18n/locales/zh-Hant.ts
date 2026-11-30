@@ -3,6 +3,8 @@ import type { TranslationDictionary } from '../types';
 export const zhHant: TranslationDictionary = {
   app: {
     title: '鄉村標誌磁鐵',
+    wideLayoutSelectStation: '請從左側列表選擇町村以查看詳情',
+    wideLayoutMapHint: '未選取町村時，右側顯示地圖',
   },
   common: {
     all: '全部',

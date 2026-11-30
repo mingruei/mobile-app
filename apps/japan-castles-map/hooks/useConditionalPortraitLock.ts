@@ -1,41 +1,24 @@
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { useEffect } from 'react';
-import { Platform, useWindowDimensions } from 'react-native';
+import { Platform } from 'react-native';
 
 /**
- * Lock portrait on iOS phones only. Android defers to system orientation and
- * resize rules for large-screen / Play Console compliance.
+ * Do not lock orientation on iOS.
+ *
+ * iPhone Duo (and iOS 27 resizable windows) can break when apps force portrait:
+ * the outer/cover display and hinge poses are not classic phone orientations.
+ * Android already defers to system orientation for large-screen compliance.
  */
 export function useConditionalPortraitLock() {
-  const { width, height } = useWindowDimensions();
-  const shortestSide = Math.min(width, height);
-  const isLargeScreen = shortestSide >= 600;
-
   useEffect(() => {
     if (Platform.OS !== 'ios') {
       return undefined;
     }
 
-    let active = true;
-
-    const apply = async () => {
-      if (!active) {
-        return;
-      }
-
-      if (isLargeScreen) {
-        await ScreenOrientation.unlockAsync();
-        return;
-      }
-
-      await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP);
-    };
-
-    void apply();
+    void ScreenOrientation.unlockAsync().catch(() => undefined);
 
     return () => {
-      active = false;
-      void ScreenOrientation.unlockAsync();
+      void ScreenOrientation.unlockAsync().catch(() => undefined);
     };
-  }, [isLargeScreen]);
+  }, []);
 }

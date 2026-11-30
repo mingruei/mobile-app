@@ -8,6 +8,7 @@ import { BrowseListHeader } from './components/BrowseListHeader';
 import { StationList } from './components/StationList';
 import { StationMap } from './components/StationMap';
 import { colors } from './constants/theme';
+import { useAdaptiveLayout } from './hooks/useAdaptiveLayout';
 import { useDynamicTypeLayout } from './hooks/useDynamicTypeLayout';
 import { StationGroupsProvider, useStationGroups } from './hooks/useStationGroups';
 import { StationDataProvider, useStations } from './hooks/useStationData';
@@ -223,9 +224,12 @@ function AppContent() {
   };
 
   const isDetailOpen = screen === 'detail' && selectedStation !== null;
+  const { isWideLayout, masterPaneWidth } = useAdaptiveLayout();
+  const isDetailOverlay = isDetailOpen && !isWideLayout;
+  const showDetailInPane = isDetailOpen && isWideLayout;
   const isSettingsOpen = screen === 'settings';
   const isGroupsOpen = screen === 'groups';
-  const isOverlayOpen = isDetailOpen || isSettingsOpen || isGroupsOpen;
+  const isOverlayOpen = isDetailOverlay || isSettingsOpen || isGroupsOpen;
   const { minTouchTarget, isLargeContentSize } = useDynamicTypeLayout();
 
   const openSettings = () => {
@@ -247,6 +251,52 @@ function AppContent() {
   const handleBackFromGroups = () => {
     setScreen(returnScreen);
   };
+
+  const browseListHeader = (
+    <BrowseListHeader
+      progressFilter={progressFilter}
+      prefecture={prefecture}
+      nameQuery={nameQuery}
+      prefectureOptions={prefectureOptions}
+      groupOptions={groupOptions}
+      groupId={groupFilterId}
+      resultCount={filteredStations.length}
+      onProgressFilterChange={handleProgressFilterChange}
+      onGroupChange={handleGroupFilterChange}
+      onPrefectureChange={handlePrefectureChange}
+      onNameQueryChange={handleNameQueryChange}
+    />
+  );
+
+  const stationList = (
+    <StationList
+      stations={filteredStations}
+      onSelectStation={openStationDetail}
+      ListHeaderComponent={browseListHeader}
+    />
+  );
+
+  const detailScreen =
+    selectedStation != null ? (
+      <StationDetailScreen
+        station={selectedStation}
+        onBack={handleBackFromDetail}
+        onRequestUpload={(kind) =>
+          setDetailUploadPicker({ stationId: selectedStation.id, kind })
+        }
+        onRegisterUpload={registerDetailUploadHandler}
+      />
+    ) : null;
+
+  const mapView = (
+    <StationMap
+      stations={filteredStations}
+      focusStations={mapFocusStations}
+      fitAllHokkaido={prefecture === null}
+      onSelectStation={openStationDetail}
+      compact={!isWideLayout}
+    />
+  );
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
@@ -280,49 +330,33 @@ function AppContent() {
             </View>
           ) : null}
 
-          <View style={styles.browseLayout}>
-            <View style={styles.mapPane}>
-              <StationMap
-                stations={filteredStations}
-                focusStations={mapFocusStations}
-                fitAllHokkaido={prefecture === null}
-                onSelectStation={openStationDetail}
-                compact
-              />
+          {isWideLayout ? (
+            <View style={styles.wideBody}>
+              <View style={[styles.masterPane, { width: masterPaneWidth }]}>{stationList}</View>
+              <View style={styles.detailPane}>
+                {showDetailInPane && detailScreen ? (
+                  detailScreen
+                ) : (
+                  <View style={styles.wideMapPane}>
+                    {mapView}
+                    <View style={styles.wideMapHintBar} pointerEvents="none">
+                      <Text style={styles.widePlaceholderHint}>{t('app.wideLayoutMapHint')}</Text>
+                    </View>
+                  </View>
+                )}
+              </View>
             </View>
-
-            <StationList
-              stations={filteredStations}
-              onSelectStation={openStationDetail}
-              ListHeaderComponent={
-                <BrowseListHeader
-                  progressFilter={progressFilter}
-                  prefecture={prefecture}
-                  nameQuery={nameQuery}
-                  prefectureOptions={prefectureOptions}
-                  groupOptions={groupOptions}
-                  groupId={groupFilterId}
-                  resultCount={filteredStations.length}
-                  onProgressFilterChange={handleProgressFilterChange}
-                  onGroupChange={handleGroupFilterChange}
-                  onPrefectureChange={handlePrefectureChange}
-                  onNameQueryChange={handleNameQueryChange}
-                />
-              }
-            />
-          </View>
+          ) : (
+            <View style={styles.browseLayout}>
+              <View style={styles.mapPane}>{mapView}</View>
+              {stationList}
+            </View>
+          )}
         </View>
 
-        {isDetailOpen ? (
+        {isDetailOverlay && detailScreen ? (
           <SafeAreaView style={styles.detailLayer} edges={['top', 'left', 'right', 'bottom']}>
-            <StationDetailScreen
-              station={selectedStation}
-              onBack={handleBackFromDetail}
-              onRequestUpload={(kind) =>
-                setDetailUploadPicker({ stationId: selectedStation.id, kind })
-              }
-              onRegisterUpload={registerDetailUploadHandler}
-            />
+            {detailScreen}
           </SafeAreaView>
         ) : null}
 
@@ -390,6 +424,38 @@ const styles = StyleSheet.create({
   },
   mainContent: {
     flex: 1,
+  },
+  wideBody: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  masterPane: {
+    flexShrink: 0,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderRightColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  detailPane: {
+    flex: 1,
+    minWidth: 0,
+    backgroundColor: colors.background,
+  },
+  wideMapPane: {
+    flex: 1,
+    minHeight: 0,
+  },
+  wideMapHintBar: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  widePlaceholderHint: {
+    fontSize: 13,
+    color: colors.textMuted,
+    textAlign: 'center',
+    lineHeight: 18,
   },
   browseLayout: {
     flex: 1,

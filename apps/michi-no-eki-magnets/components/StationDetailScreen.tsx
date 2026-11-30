@@ -5,6 +5,7 @@ import { CheckOption } from '../components/CheckOption';
 import { StationCollectibleUploadSection } from '../components/StationCollectibleUploadSection';
 import { StationServicesSection } from '../components/StationServicesSection';
 import { colors } from '../constants/theme';
+import { useAdaptiveLayout } from '../hooks/useAdaptiveLayout';
 import { useStationData } from '../hooks/useStationData';
 import { useStationPhotoUri } from '../hooks/useStationPhotoUri';
 import { useStationProgress } from '../hooks/useStationProgress';
@@ -60,6 +61,7 @@ export function StationDetailScreen({
     || showPhoto
     || (station.imageUrl && !photoResolved),
   );
+  const { isWideLayout, readableContentMaxWidth } = useAdaptiveLayout();
 
   useEffect(() => {
     setPhotoFailed(false);
@@ -83,7 +85,17 @@ export function StationDetailScreen({
         </Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          isWideLayout && {
+            maxWidth: readableContentMaxWidth,
+            alignSelf: 'center',
+            width: '100%',
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         <Text style={styles.name}>{station.name}</Text>
         {station.nameEn ? <Text style={styles.subtitle}>{station.nameEn}</Text> : null}
 

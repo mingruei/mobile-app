@@ -64,7 +64,19 @@ struct WatchDownloadProgress: Equatable {
   var expected: Int64
 }
 
-final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, AVAudioPlayerDelegate {
+private struct WatchRemoteDownload {
+  var episodeId: String
+  var title: String
+  var showTitle: String
+  var positionMillis: Double
+  var startPlayback: Bool
+  var publishedAt: String?
+  var episodeOrder: String
+  var expectedBytes: Int64
+  var filename: String
+}
+
+final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, AVAudioPlayerDelegate, URLSessionDownloadDelegate {
   @Published private(set) var episodes: [WatchEpisode] = []
   @Published private(set) var downloadingIds = Set<String>()
   @Published private(set) var downloadProgressById: [String: WatchDownloadProgress] = [:]
@@ -78,6 +90,16 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, AVAudioPl
   private var interruptedAt: TimeInterval?
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
+  private lazy var downloadSession: URLSession = {
+    let config = URLSessionConfiguration.default
+    config.waitsForConnectivity = true
+    config.timeoutIntervalForRequest = 60
+    config.timeoutIntervalForResource = 60 * 60
+    return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+  }()
+  private var downloadTasks: [Int: String] = [:]
+  private var downloadMeta: [String: WatchRemoteDownload] = [:]
+  private let downloadLock = NSLock()
 
   var current: WatchEpisode? {
     guard let currentId else { return nil }
@@ -224,6 +246,11 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, AVAudioPl
           try? FileManager.default.removeItem(at: url)
           continue
         }
+        // Previously-acked files that later collapsed to empty must leave the library.
+        if size > 0, (try? audioHeaderLooksValid(url)) == false {
+          try? FileManager.default.removeItem(at: url)
+          continue
+        }
         keepFileReadable(url)
         if episode.bytes <= 0 {
           episode.bytes = size
@@ -326,13 +353,255 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, AVAudioPl
   }
 
   func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+    if handleRemoteDownloadRequest(message, session: session) { return }
     if handleTransferProgress(message) { return }
     deleteFromPhone(message)
   }
 
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+    if handleRemoteDownloadRequest(userInfo, session: session) { return }
     if handleTransferProgress(userInfo) { return }
     deleteFromPhone(userInfo)
+  }
+
+  @discardableResult
+  private func handleRemoteDownloadRequest(_ payload: [String: Any], session: WCSession) -> Bool {
+    guard boolValue(payload["watchDownloadEpisode"]) else { return false }
+    let episodeId = stringValue(payload["episodeId"]) ?? "episode"
+    let title = stringValue(payload["title"]) ?? "未命名單集"
+    let showTitle = stringValue(payload["showTitle"]) ?? ""
+    let position = numberValue(payload["positionMillis"])
+    let startPlayback = payload["startPlayback"] == nil || boolValue(payload["startPlayback"])
+    let publishedAt = stringValue(payload["publishedAt"])
+    let episodeOrder = stringValue(payload["episodeOrder"]) == "oldest" ? "oldest" : "newest"
+    let expectedBytes = int64Value(payload["bytes"])
+    guard let remote = stringValue(payload["enclosureUrl"]),
+          let url = URL(string: remote),
+          url.scheme == "http" || url.scheme == "https"
+    else {
+      reportTransferProblem(session, error: "watch-network", episodeId: episodeId)
+      return true
+    }
+    let ext = url.pathExtension.isEmpty ? "mp3" : url.pathExtension.lowercased()
+    let safeExt = ["mp3", "m4a", "aac", "wav", "ogg", "flac"].contains(ext) ? ext : "mp3"
+    let filename = "\(safeFilename(episodeId)).\(safeExt)"
+    let meta = WatchRemoteDownload(
+      episodeId: episodeId,
+      title: title,
+      showTitle: showTitle,
+      positionMillis: position,
+      startPlayback: startPlayback,
+      publishedAt: publishedAt,
+      episodeOrder: episodeOrder,
+      expectedBytes: expectedBytes,
+      filename: filename
+    )
+
+    DispatchQueue.main.async {
+      self.seedDownloadingEpisode(meta)
+    }
+
+    downloadLock.lock()
+    if let existing = downloadMeta[episodeId] {
+      _ = existing
+      // Replace in-flight request for the same episode.
+      downloadMeta[episodeId] = meta
+    } else {
+      downloadMeta[episodeId] = meta
+    }
+    downloadLock.unlock()
+
+    var request = URLRequest(url: url)
+    request.setValue("AudioFlowWatch/1.0", forHTTPHeaderField: "User-Agent")
+    request.setValue("*/*", forHTTPHeaderField: "Accept")
+    let task = downloadSession.downloadTask(with: request)
+    downloadLock.lock()
+    downloadTasks[task.taskIdentifier] = episodeId
+    downloadLock.unlock()
+    task.resume()
+    return true
+  }
+
+  private func seedDownloadingEpisode(_ meta: WatchRemoteDownload) {
+    downloadingIds.insert(meta.episodeId)
+    downloadProgressById[meta.episodeId] = WatchDownloadProgress(written: 0, expected: meta.expectedBytes > 0 ? meta.expectedBytes : -1)
+    var list = episodes
+    if let index = list.firstIndex(where: { $0.id == meta.episodeId }) {
+      var next = list[index]
+      next.title = meta.title
+      next.showTitle = meta.showTitle
+      next.positionMillis = meta.positionMillis
+      next.publishedAt = meta.publishedAt
+      next.episodeOrder = meta.episodeOrder
+      if next.bytes <= 0 {
+        next.filename = meta.filename
+      }
+      list[index] = next
+    } else {
+      list.append(
+        WatchEpisode(
+          id: meta.episodeId,
+          title: meta.title,
+          showTitle: meta.showTitle,
+          filename: meta.filename,
+          positionMillis: meta.positionMillis,
+          durationMillis: 0,
+          completed: false,
+          bytes: 0,
+          publishedAt: meta.publishedAt,
+          episodeOrder: meta.episodeOrder
+        )
+      )
+    }
+    episodes = orderedWatchEpisodes(list)
+  }
+
+  private func notifyPhoneDownloadProgress(
+    _ meta: WatchRemoteDownload,
+    written: Int64,
+    expected: Int64
+  ) {
+    let payload: [String: Any] = [
+      "watchTransferProgress": true,
+      "episodeId": meta.episodeId,
+      "title": meta.title,
+      "showTitle": meta.showTitle,
+      "positionMillis": meta.positionMillis,
+      "startPlayback": meta.startPlayback,
+      "episodeOrder": meta.episodeOrder,
+      "publishedAt": meta.publishedAt as Any,
+      "written": NSNumber(value: written),
+      "bytes": NSNumber(value: expected),
+    ]
+    let session = WCSession.default
+    guard session.activationState == .activated, session.isReachable else { return }
+    session.sendMessage(payload, replyHandler: nil, errorHandler: { _ in })
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    downloadTask: URLSessionDownloadTask,
+    didWriteData bytesWritten: Int64,
+    totalBytesWritten: Int64,
+    totalBytesExpectedToWrite: Int64
+  ) {
+    downloadLock.lock()
+    let episodeId = downloadTasks[downloadTask.taskIdentifier]
+    let meta = episodeId.flatMap { downloadMeta[$0] }
+    downloadLock.unlock()
+    guard let meta else { return }
+    let expected = totalBytesExpectedToWrite > 0
+      ? totalBytesExpectedToWrite
+      : (meta.expectedBytes > 0 ? meta.expectedBytes : -1)
+    DispatchQueue.main.async {
+      self.downloadingIds.insert(meta.episodeId)
+      self.downloadProgressById[meta.episodeId] = WatchDownloadProgress(
+        written: totalBytesWritten,
+        expected: expected
+      )
+    }
+    notifyPhoneDownloadProgress(meta, written: totalBytesWritten, expected: expected)
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    downloadTask: URLSessionDownloadTask,
+    didFinishDownloadingTo location: URL
+  ) {
+    downloadLock.lock()
+    let episodeId = downloadTasks.removeValue(forKey: downloadTask.taskIdentifier)
+    let meta = episodeId.flatMap { id -> WatchRemoteDownload? in
+      let value = downloadMeta[id]
+      return value
+    }
+    downloadLock.unlock()
+    guard let meta else { return }
+
+    let wcSession = WCSession.default
+    do {
+      try FileManager.default.createDirectory(at: audioDirectory(), withIntermediateDirectories: true)
+      // URLSession temp files are regular downloads (not WCSession APFS clones), but still
+      // copy into an owned Documents file before the temp URL is reclaimed.
+      // Don't require phone byte count: CDN length can differ slightly from the
+      // phone's local copy. Verify non-empty + non-zero audio header instead.
+      let confirmed = try materializeOwnedEpisodeFile(
+        from: location,
+        filename: meta.filename,
+        expectedBytes: 0
+      )
+      if meta.expectedBytes > 0 {
+        let floor = Int64((Double(meta.expectedBytes) * 0.90).rounded(.down))
+        if confirmed < max(floor, 64 * 1024) {
+          try? FileManager.default.removeItem(at: self.fileURL(named: meta.filename))
+          throw CocoaError(.fileReadCorruptFile)
+        }
+      }
+      reportSaved(wcSession, episodeId: meta.episodeId, bytes: confirmed)
+      DispatchQueue.main.async {
+        self.downloadLock.lock()
+        self.downloadMeta.removeValue(forKey: meta.episodeId)
+        self.downloadLock.unlock()
+        self.clearTransferProgress(meta.episodeId)
+        if self.currentId == meta.episodeId {
+          self.stopAudio()
+        }
+        let episode = WatchEpisode(
+          id: meta.episodeId,
+          title: meta.title,
+          showTitle: meta.showTitle,
+          filename: meta.filename,
+          positionMillis: meta.positionMillis,
+          durationMillis: 0,
+          completed: false,
+          bytes: confirmed,
+          publishedAt: meta.publishedAt,
+          episodeOrder: meta.episodeOrder
+        )
+        var list = self.episodes
+        if let index = list.firstIndex(where: { $0.id == meta.episodeId }) {
+          list[index] = episode
+        } else {
+          list.append(episode)
+        }
+        self.replaceEpisodes(list)
+        if meta.startPlayback, WKApplication.shared().applicationState == .active {
+          self.play(episode)
+        }
+      }
+    } catch let error as CocoaError where error.code == .fileWriteOutOfSpace {
+      downloadLock.lock()
+      downloadMeta.removeValue(forKey: meta.episodeId)
+      downloadLock.unlock()
+      DispatchQueue.main.async {
+        self.clearTransferProgress(meta.episodeId)
+        self.removeEmptyPlaceholder(meta.episodeId)
+      }
+      reportTransferProblem(wcSession, error: "watch-full", episodeId: meta.episodeId)
+    } catch {
+      downloadLock.lock()
+      downloadMeta.removeValue(forKey: meta.episodeId)
+      downloadLock.unlock()
+      DispatchQueue.main.async {
+        self.clearTransferProgress(meta.episodeId)
+        self.removeEmptyPlaceholder(meta.episodeId)
+      }
+      reportTransferProblem(wcSession, error: "watch-size", episodeId: meta.episodeId)
+    }
+  }
+
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    guard let error else { return }
+    downloadLock.lock()
+    let episodeId = downloadTasks.removeValue(forKey: task.taskIdentifier)
+    let meta = episodeId.flatMap { downloadMeta.removeValue(forKey: $0) }
+    downloadLock.unlock()
+    guard let meta else { return }
+    DispatchQueue.main.async {
+      self.clearTransferProgress(meta.episodeId)
+      self.removeEmptyPlaceholder(meta.episodeId)
+    }
+    reportTransferProblem(WCSession.default, error: "watch-network", episodeId: meta.episodeId)
+    _ = error
   }
 
   @discardableResult
@@ -421,11 +690,10 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, AVAudioPl
     let filename = "\(safeFilename(episodeId)).\(ext)"
     let expectedBytes = int64Value(file.metadata?["bytes"])
 
-    // WCSession inbox files are APFS clones. copyItem/moveItem and writing
-    // mmap'd Data can leave a clone that the system later truncates to 0 — after
-    // we already told the phone watchSaved. Stream-copy through a private buffer
-    // with POSIX read/write so extents are newly allocated, verify size, then
-    // reportSaved.
+    // WCSession inbox files are APFS clones. A single copy can still share extents
+    // and later become 0 bytes after this method returns — while the phone already
+    // recorded watchSaved. Double-copy through private POSIX files, verify audio
+    // headers, then reportSaved before returning.
     let accessed = file.fileURL.startAccessingSecurityScopedResource()
     defer {
       if accessed { file.fileURL.stopAccessingSecurityScopedResource() }
@@ -433,16 +701,13 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, AVAudioPl
 
     do {
       try FileManager.default.createDirectory(at: audioDirectory(), withIntermediateDirectories: true)
-      let savedBytes = try materializeOwnedEpisodeFile(
+      let confirmed = try materializeOwnedEpisodeFile(
         from: file.fileURL,
         filename: filename,
         expectedBytes: expectedBytes
       )
-      let confirmed = posixFileSize(fileURL(named: filename))
-      guard confirmed == savedBytes, confirmed > 0 else {
-        try? FileManager.default.removeItem(at: fileURL(named: filename))
-        throw CocoaError(.fileReadCorruptFile)
-      }
+      // Ack the phone only after the owned file is verified, still inside didReceive.
+      reportSaved(session, episodeId: episodeId, bytes: confirmed)
       DispatchQueue.main.async {
         self.clearTransferProgress(episodeId)
         if self.currentId == episodeId {
@@ -467,7 +732,6 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, AVAudioPl
           list.append(episode)
         }
         self.replaceEpisodes(list)
-        self.reportSaved(session, episodeId: episodeId, bytes: confirmed)
         if startPlayback, WKApplication.shared().applicationState == .active {
           self.play(episode)
         }
@@ -714,49 +978,98 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, AVAudioPl
     expectedBytes: Int64
   ) throws -> Int64 {
     let destination = fileURL(named: filename)
-    let temp = audioDirectory().appendingPathComponent("\(UUID().uuidString).part")
-    try? FileManager.default.removeItem(at: temp)
+    let first = audioDirectory().appendingPathComponent("\(UUID().uuidString).part")
+    let second = audioDirectory().appendingPathComponent("\(UUID().uuidString).owned")
+    try? FileManager.default.removeItem(at: first)
+    try? FileManager.default.removeItem(at: second)
 
-    let written = try posixCopyFile(from: inbox, to: temp)
+    // Pass 1: pull bytes out of the WCSession inbox into a private file.
+    let written = try posixCopyFile(from: inbox, to: first)
     if written <= 0 {
-      try? FileManager.default.removeItem(at: temp)
+      try? FileManager.default.removeItem(at: first)
       throw CocoaError(.fileReadCorruptFile)
     }
     if expectedBytes > 0, written != expectedBytes {
-      try? FileManager.default.removeItem(at: temp)
+      try? FileManager.default.removeItem(at: first)
       throw CocoaError(.fileReadCorruptFile)
     }
-    if posixFileSize(temp) != written {
-      try? FileManager.default.removeItem(at: temp)
+    try assertOwnedAudioFile(first, expectedBytes: written)
+
+    // Pass 2: copy from our private file (not the inbox). If pass 1 somehow still
+    // shared APFS extents with the inbox, truncation shows up here as size 0 /
+    // empty headers before we ever ack the phone.
+    let recopied = try posixCopyFile(from: first, to: second)
+    try? FileManager.default.removeItem(at: first)
+    guard recopied == written else {
+      try? FileManager.default.removeItem(at: second)
       throw CocoaError(.fileWriteUnknown)
     }
+    try assertOwnedAudioFile(second, expectedBytes: written)
 
     if FileManager.default.fileExists(atPath: destination.path) {
       try FileManager.default.removeItem(at: destination)
     }
-    let renamed = temp.path.withCString { fromPath in
+    let renamed = second.path.withCString { fromPath in
       destination.path.withCString { toPath in
         rename(fromPath, toPath)
       }
     }
     if renamed != 0 {
-      try? FileManager.default.removeItem(at: temp)
-      let retry = try posixCopyFile(from: inbox, to: destination)
-      guard retry == written else {
+      // Keep reading from `second` (our owned copy), never fall back to the inbox.
+      if FileManager.default.fileExists(atPath: destination.path) {
+        try? FileManager.default.removeItem(at: destination)
+      }
+      let fallback = try posixCopyFile(from: second, to: destination)
+      try? FileManager.default.removeItem(at: second)
+      guard fallback == written else {
         try? FileManager.default.removeItem(at: destination)
         throw CocoaError(.fileWriteUnknown)
       }
     }
     keepFileReadable(destination)
     syncFile(destination)
+    try assertOwnedAudioFile(destination, expectedBytes: written)
 
-    let onDisk = posixFileSize(destination)
-    guard onDisk == written else {
-      try? FileManager.default.removeItem(at: destination)
-      throw CocoaError(.fileReadCorruptFile)
-    }
-    return onDisk
+    // Brief settle check: cloned inbox files often drop to 0 right after didReceive
+    // would have returned; catch that before watchSaved.
+    usleep(250_000)
+    try assertOwnedAudioFile(destination, expectedBytes: written)
+    return written
   }
+}
+
+private func audioHeaderLooksValid(_ url: URL) -> Bool {
+  guard let header = try? readFilePrefix(url, count: 16) else { return false }
+  return header.contains(where: { $0 != 0 })
+}
+
+private func assertOwnedAudioFile(_ url: URL, expectedBytes: Int64) throws {
+  let size = posixFileSize(url)
+  guard size > 0, size == expectedBytes else {
+    try? FileManager.default.removeItem(at: url)
+    throw CocoaError(.fileReadCorruptFile)
+  }
+  guard audioHeaderLooksValid(url) else {
+    // All-zero prefix means we copied a truncated/sparse WCSession clone.
+    try? FileManager.default.removeItem(at: url)
+    throw CocoaError(.fileReadCorruptFile)
+  }
+}
+
+private func readFilePrefix(_ url: URL, count: Int) throws -> [UInt8] {
+  let fd = open(url.path, O_RDONLY)
+  guard fd >= 0 else { throw CocoaError(.fileReadNoSuchFile) }
+  defer { Darwin.close(fd) }
+  var buffer = [UInt8](repeating: 0, count: count)
+  let got = buffer.withUnsafeMutableBytes { raw -> Int in
+    guard let base = raw.baseAddress else { return -1 }
+    return Darwin.read(fd, base, count)
+  }
+  guard got > 0 else { throw CocoaError(.fileReadCorruptFile) }
+  if got < count {
+    return Array(buffer.prefix(got))
+  }
+  return buffer
 }
 
 /// Byte-for-byte copy through a private buffer so the destination gets new

@@ -13,10 +13,15 @@ type WatchNative = {
     startPlayback: boolean;
     publishedAt?: string | null;
     episodeOrder?: 'newest' | 'oldest';
+    enclosureUrl?: string | null;
   }): Promise<void>;
   latestProgress(): unknown;
   deleteEpisodeOnWatch(episodeId: string): void;
-  addListener(eventName: 'progress', listener: (payload: unknown) => void): WatchSubscription;
+  consumePendingPlay(): boolean;
+  addListener(
+    eventName: 'progress' | 'siriPlay',
+    listener: (payload: unknown) => void,
+  ): WatchSubscription;
 };
 
 const native = requireOptionalNativeModule<WatchNative>('WatchTransfer');
@@ -43,6 +48,7 @@ export async function sendEpisodeToWatch(input: {
   startPlayback: boolean;
   publishedAt?: string | null;
   episodeOrder?: 'newest' | 'oldest';
+  enclosureUrl?: string | null;
 }): Promise<void> {
   if (!native) {
     throw new Error('請重新安裝到 iPhone，手表功能才會裝上。');
@@ -56,6 +62,7 @@ export async function sendEpisodeToWatch(input: {
     startPlayback: input.startPlayback,
     publishedAt: input.publishedAt ?? null,
     episodeOrder: input.episodeOrder === 'oldest' ? 'oldest' : 'newest',
+    enclosureUrl: input.enclosureUrl ?? null,
   });
 }
 
@@ -67,8 +74,20 @@ export function deleteEpisodeOnWatch(episodeId: string): void {
   native?.deleteEpisodeOnWatch(episodeId);
 }
 
+export function consumePendingSiriPlay(): boolean {
+  return native?.consumePendingPlay() === true;
+}
+
 export function addWatchProgressListener(listener: (payload: unknown) => void): { remove: () => void } {
   if (!native) return { remove: () => undefined };
   const subscription = native.addListener('progress', listener);
+  return { remove: () => subscription.remove() };
+}
+
+export function addSiriPlayListener(listener: () => void): { remove: () => void } {
+  if (!native) return { remove: () => undefined };
+  const subscription = native.addListener('siriPlay', () => {
+    listener();
+  });
   return { remove: () => subscription.remove() };
 }

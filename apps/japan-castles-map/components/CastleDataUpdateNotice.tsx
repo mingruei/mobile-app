@@ -1,6 +1,7 @@
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { colors } from '../constants/theme';
+import { useAdaptiveLayout } from '../hooks/useAdaptiveLayout';
 
 type CastleDataUpdateNoticeProps = {
   visible: boolean;
@@ -13,6 +14,8 @@ export function CastleDataUpdateNotice({
   message,
   onDismiss,
 }: CastleDataUpdateNoticeProps) {
+  const { modalMaxWidth } = useAdaptiveLayout();
+
   return (
     <Modal
       visible={visible}
@@ -26,7 +29,7 @@ export function CastleDataUpdateNotice({
         onPress={onDismiss}
         style={styles.backdrop}
       >
-        <View style={styles.card} pointerEvents="none">
+        <View style={[styles.card, { maxWidth: modalMaxWidth }]} pointerEvents="none">
           <Text style={styles.message}>{message}</Text>
         </View>
       </Pressable>

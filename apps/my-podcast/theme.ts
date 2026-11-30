@@ -9,10 +9,11 @@ export const colors = {
   red: '#A32020',
 };
 
+/** Standard phone UI scale (not large-accessibility display sizes). */
 export const fonts = {
-  title: 32,
-  section: 22,
-  body: 20,
-  button: 24,
-  meta: 16,
+  title: 22,
+  section: 17,
+  body: 16,
+  button: 17,
+  meta: 13,
 };

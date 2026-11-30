@@ -27,16 +27,23 @@ export function parseWatchProgress(value: unknown): WatchProgressReport | null {
   };
 }
 
-export function watchSavedId(value: unknown): string | null {
+export function parseWatchSaved(
+  value: unknown,
+): { episodeId: string; bytes: number | null; accepted: boolean } | null {
   if (value === null || typeof value !== 'object') return null;
   const record = value as { watchSaved?: unknown; bytes?: unknown };
   const saved = record.watchSaved;
   if (typeof saved !== 'string' || saved.length === 0) return null;
-  // Watch must report a positive byte count; ignore stale/false acks.
-  if (typeof record.bytes === 'number' && Number.isFinite(record.bytes) && record.bytes <= 0) {
-    return null;
-  }
-  return saved;
+  const bytes =
+    typeof record.bytes === 'number' && Number.isFinite(record.bytes) ? Math.floor(record.bytes) : null;
+  // Watch must report a positive byte count when it includes bytes.
+  const accepted = bytes == null || bytes > 0;
+  return { episodeId: saved, bytes, accepted };
+}
+
+export function watchSavedId(value: unknown): string | null {
+  const saved = parseWatchSaved(value);
+  return saved?.accepted ? saved.episodeId : null;
 }
 
 export type WatchTransferProgress = {
@@ -98,6 +105,12 @@ export function applyWatchProgress(
   nowIso: string,
 ): LibraryData {
   if (!findEpisode(library, report.episodeId)) return library;
+  const previous = library.progressByEpisode[report.episodeId];
+  // Phone "mark heard" must stick: a later watch progress ping must not un-hear
+  // and cause auto-download to fetch the deleted episode again.
+  if (previous?.completed === true && !report.completed) {
+    return library;
+  }
   return {
     ...library,
     progressByEpisode: {
@@ -106,7 +119,7 @@ export function applyWatchProgress(
         positionMillis: report.positionMillis,
         durationMillis: report.durationMillis,
         updatedAt: nowIso,
-        completed: report.completed,
+        completed: report.completed || previous?.completed === true,
       },
     },
   };

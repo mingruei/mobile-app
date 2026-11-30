@@ -3,7 +3,7 @@ import type { ExpoConfig } from 'expo/config';
 const config: ExpoConfig = {
   name: 'AudioFlow',
   slug: 'my-podcast',
-  version: '1.0.3',
+  version: '1.0.4',
   orientation: 'portrait',
   icon: './assets/icon.png',
   userInterfaceStyle: 'light',
@@ -35,7 +35,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: false,
     bundleIdentifier: 'com.invisibleworksop.mypodcast',
-    buildNumber: '20',
+    buildNumber: '25',
     appleTeamId: 'VHX5NF3JWK',
     infoPlist: {
       CFBundleDisplayName: '奧笛流',

@@ -2,9 +2,9 @@ import config from '../app.config';
 
 describe('app.config', () => {
   it('defines user-facing and Android version metadata', () => {
-    expect(config.version).toBe('1.0.1');
-    expect(config.ios?.buildNumber).toBe('5');
-    expect(config.android?.versionCode).toBe(5);
+    expect(config.version).toBe('1.1.0');
+    expect(config.ios?.buildNumber).toBe('6');
+    expect(config.android?.versionCode).toBe(6);
   });
 
   it('declares Android permissions without broad media library access', () => {
@@ -51,6 +51,7 @@ describe('app.config', () => {
     const plugins = config.plugins ?? [];
     const pluginIds = plugins.map((plugin) => (Array.isArray(plugin) ? plugin[0] : plugin));
 
+    expect(pluginIds).toContain('./plugins/withIosSceneLifecycle.js');
     expect(pluginIds).toContain('./plugins/withIosUsageDescriptions.js');
     expect(pluginIds).toContain('./plugins/withHermesDsym.js');
     expect(pluginIds).toContain('./plugins/withAndroidReleaseSigning.js');

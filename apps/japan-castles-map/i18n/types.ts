@@ -4,6 +4,8 @@ export type TranslationDictionary = {
   app: {
     title: string;
     subtitle: string;
+    wideLayoutSelectCastle: string;
+    wideLayoutMapHint: string;
   };
   common: {
     all: string;

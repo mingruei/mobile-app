@@ -43,8 +43,8 @@ const styles = StyleSheet.create({
   },
   title: {
     color: '#fff',
-    fontSize: 18,
-    fontWeight: '800',
+    fontSize: fonts.body,
+    fontWeight: '700',
   },
   subtitle: {
     color: '#F3EFE6',
@@ -52,7 +52,7 @@ const styles = StyleSheet.create({
   },
   open: {
     color: '#fff',
-    fontSize: 18,
-    fontWeight: '800',
+    fontSize: fonts.body,
+    fontWeight: '700',
   },
 });

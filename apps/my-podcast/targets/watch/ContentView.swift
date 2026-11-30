@@ -8,7 +8,7 @@ struct ContentView: View {
     NavigationStack {
       List {
         if model.episodes.isEmpty {
-          Text("手機把音檔傳到手表之後，單集會列在這裡。")
+          Text("手機通知手表下載之後，單集會列在這裡。手表需能連網（或透過 iPhone）。")
             .multilineTextAlignment(.center)
         } else {
           Section("在手表上") {

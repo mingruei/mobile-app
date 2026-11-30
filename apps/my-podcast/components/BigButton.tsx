@@ -35,14 +35,14 @@ export function BigButton({
 
 const styles = StyleSheet.create({
   button: {
-    minHeight: 64,
-    borderRadius: 18,
+    minHeight: 48,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 16,
   },
   label: {
     fontSize: fonts.button,
-    fontWeight: '800',
+    fontWeight: '700',
   },
 });

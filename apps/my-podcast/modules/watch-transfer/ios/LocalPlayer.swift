@@ -7,8 +7,20 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
   var onUpdate: (([String: Any]) -> Void)?
 
+  private struct ArmedNext {
+    let uri: String
+    let positionMillis: Double
+    let title: String
+    let showTitle: String
+    let episodeId: String
+    let showId: String
+  }
+
   private var player: AVAudioPlayer?
   private var timer: Timer?
+  private var advanceTimer: Timer?
+  private var armedNext: ArmedNext?
+  private var advanceTask = UIBackgroundTaskIdentifier.invalid
   private var finished = false
   private var wantsPlayback = false
   private var resumeAfterInterruption = false
@@ -148,6 +160,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
   func stop() {
     onMain {
+      self.clearArmedNextOnMain()
       self.wantsPlayback = false
       self.resumeAfterInterruption = false
       self.interruptedAt = nil
@@ -163,6 +176,69 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     onMain { self.snapshotOnMain() }
   }
 
+  /// Remember the next local file so lock-screen finish can advance without JS timers.
+  func armNext(
+    uri: String,
+    positionMillis: Double,
+    title: String,
+    showTitle: String,
+    episodeId: String,
+    showId: String
+  ) {
+    onMain {
+      self.armedNext = ArmedNext(
+        uri: uri,
+        positionMillis: positionMillis,
+        title: title,
+        showTitle: showTitle,
+        episodeId: episodeId,
+        showId: showId
+      )
+    }
+  }
+
+  func clearArmedNext() {
+    onMain { self.clearArmedNextOnMain() }
+  }
+
+  /// Start the armed next episode after `delaySeconds`.
+  /// When the app is not active (lock screen / background), play immediately: a silent
+  /// gap lets iOS suspend the process and the timer would never fire.
+  func scheduleArmedNext(after delaySeconds: Double) {
+    onMain {
+      self.advanceTimer?.invalidate()
+      self.advanceTimer = nil
+      self.endAdvanceTaskOnMain()
+      guard self.armedNext != nil else { return }
+
+      let appActive = UIApplication.shared.applicationState == .active
+      let delay = appActive ? max(0, delaySeconds) : 0
+      if delay == 0 {
+        self.playArmedNextOnMain()
+        return
+      }
+
+      self.advanceTask = UIApplication.shared.beginBackgroundTask(withName: "AudioFlowAdvance") { [weak self] in
+        guard let self else { return }
+        self.onMain {
+          self.advanceTimer?.invalidate()
+          self.advanceTimer = nil
+          // Last chance before suspension: start next now.
+          if self.armedNext != nil {
+            self.playArmedNextOnMain()
+          }
+          self.endAdvanceTaskOnMain()
+        }
+      }
+
+      let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+        self?.playArmedNextOnMain()
+      }
+      RunLoop.main.add(timer, forMode: .common)
+      self.advanceTimer = timer
+    }
+  }
+
   func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
     wantsPlayback = false
     resumeAfterInterruption = false
@@ -170,6 +246,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     stopTimer()
     publishNowPlaying()
     emit(snapshotOnMain())
+    guard flag else { return }
+    // Keep continuous audio under lock screen; a multi-second gap suspends the app.
+    scheduleArmedNext(after: 3)
   }
 
   @objc private func handleInterruption(_ notification: Notification) {
@@ -271,6 +350,8 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     center.togglePlayPauseCommand.isEnabled = true
     center.skipBackwardCommand.isEnabled = true
     center.skipForwardCommand.isEnabled = true
+    center.nextTrackCommand.isEnabled = true
+    center.previousTrackCommand.isEnabled = true
     center.changePlaybackPositionCommand.isEnabled = true
     center.skipBackwardCommand.preferredIntervals = [NSNumber(value: 15)]
     center.skipForwardCommand.preferredIntervals = [NSNumber(value: 30)]
@@ -313,6 +394,16 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
       _ = self.seek(by: 30)
       return .success
     }
+    center.nextTrackCommand.addTarget { [weak self] _ in
+      guard let self, self.player != nil else { return .commandFailed }
+      self.emitRemoteCommand("next")
+      return .success
+    }
+    center.previousTrackCommand.addTarget { [weak self] _ in
+      guard let self, self.player != nil else { return .commandFailed }
+      self.emitRemoteCommand("previous")
+      return .success
+    }
     center.changePlaybackPositionCommand.addTarget { [weak self] event in
       guard
         let self,
@@ -322,6 +413,12 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
       _ = self.seek(to: position.positionTime * 1000)
       return .success
     }
+  }
+
+  private func emitRemoteCommand(_ command: String) {
+    var status = snapshotOnMain()
+    status["remoteCommand"] = command
+    emit(status)
   }
 
   private func playableURL(_ uri: String) throws -> URL {
@@ -378,6 +475,47 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
   private func emit(_ status: [String: Any]) {
     onUpdate?(status)
+  }
+
+  private func clearArmedNextOnMain() {
+    advanceTimer?.invalidate()
+    advanceTimer = nil
+    armedNext = nil
+    endAdvanceTaskOnMain()
+  }
+
+  private func endAdvanceTaskOnMain() {
+    guard advanceTask != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(advanceTask)
+    advanceTask = .invalid
+  }
+
+  private func playArmedNextOnMain() {
+    advanceTimer = nil
+    guard let next = armedNext else {
+      endAdvanceTaskOnMain()
+      return
+    }
+    armedNext = nil
+    do {
+      var status = try play(
+        uri: next.uri,
+        positionMillis: next.positionMillis,
+        title: next.title,
+        showTitle: next.showTitle
+      )
+      status["episodeId"] = next.episodeId
+      status["showId"] = next.showId
+      status["autoAdvanced"] = true
+      emit(status)
+    } catch {
+      var status = snapshotOnMain()
+      status["autoAdvanceFailed"] = true
+      status["episodeId"] = next.episodeId
+      status["showId"] = next.showId
+      emit(status)
+    }
+    endAdvanceTaskOnMain()
   }
 
   private func startTimer() {

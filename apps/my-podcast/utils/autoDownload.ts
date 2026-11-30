@@ -41,6 +41,40 @@ export function isHeard(progress: EpisodeProgress | undefined): boolean {
   return progress?.completed === true;
 }
 
+/** First unheard episode in the show's listen order, or null if none remain. */
+export function nextUnheardEpisode(
+  show: Show,
+  progressByEpisode: Record<string, EpisodeProgress>,
+): Episode | null {
+  return (
+    sortedEpisodes(show.episodes, show.episodeOrder).find(
+      (episode) => !isHeard(progressByEpisode[episode.id]),
+    ) ?? null
+  );
+}
+
+/**
+ * Next or previous unheard episode that already has a file on the phone,
+ * relative to `episodeId` in the show's listen order. Used by CarPlay / lock-screen
+ * track buttons (offline-safe).
+ */
+export function adjacentDownloadedEpisode(
+  show: Show,
+  episodeId: string,
+  progressByEpisode: Record<string, EpisodeProgress>,
+  filesByEpisode: Record<string, StoredEpisodeFile>,
+  direction: 'next' | 'previous',
+): Episode | null {
+  const playable = sortedEpisodes(show.episodes, show.episodeOrder).filter(
+    (episode) => Boolean(filesByEpisode[episode.id]) && !isHeard(progressByEpisode[episode.id]),
+  );
+  const index = playable.findIndex((episode) => episode.id === episodeId);
+  if (index < 0) {
+    return direction === 'next' ? (playable[0] ?? null) : null;
+  }
+  return playable[direction === 'next' ? index + 1 : index - 1] ?? null;
+}
+
 export function wantedEpisodeIds(
   episodes: readonly Episode[],
   order: EpisodeOrder,
@@ -123,4 +157,35 @@ export function libraryWithoutHeardDownloads(library: LibraryData): LibraryData 
   const filesByEpisode = { ...library.filesByEpisode };
   for (const episodeId of heard) delete filesByEpisode[episodeId];
   return { ...library, filesByEpisode };
+}
+
+/** Drop on-disk slots for a show that fall outside the current auto-download window. Never removes shows. */
+export function pruneShowDownloads(
+  library: LibraryData,
+  showId: string,
+): { library: LibraryData; episodeIds: string[]; filenames: string[] } {
+  const show = library.shows.find((item) => item.id === showId);
+  if (!show) return { library, episodeIds: [], filenames: [] };
+
+  const wanted = new Set(
+    wantedEpisodeIds(show.episodes, show.episodeOrder, show.autoDownloadCount, library.progressByEpisode),
+  );
+  const showEpisodeIds = new Set(show.episodes.map((episode) => episode.id));
+  const filesByEpisode = { ...library.filesByEpisode };
+  const episodeIds: string[] = [];
+  const filenames: string[] = [];
+
+  for (const [episodeId, file] of Object.entries(filesByEpisode)) {
+    if (!showEpisodeIds.has(episodeId) || wanted.has(episodeId)) continue;
+    episodeIds.push(episodeId);
+    filenames.push(file.filename);
+    delete filesByEpisode[episodeId];
+  }
+
+  if (episodeIds.length === 0) return { library, episodeIds: [], filenames: [] };
+  return {
+    library: { ...library, filesByEpisode },
+    episodeIds,
+    filenames,
+  };
 }

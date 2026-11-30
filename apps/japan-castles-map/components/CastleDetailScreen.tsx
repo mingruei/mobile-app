@@ -5,6 +5,7 @@ import { CheckOption } from '../components/CheckOption';
 import { CastleCollectibleUploadSection } from '../components/CastleCollectibleUploadSection';
 import { colors } from '../constants/theme';
 import { hasCoordinates } from '../i18n/castleContent';
+import { useAdaptiveLayout } from '../hooks/useAdaptiveLayout';
 import { useCastleContent } from '../hooks/useCastleContent';
 import { useCastleProgress } from '../hooks/useCastleProgress';
 import { useMapProvider } from '../hooks/useMapProvider';
@@ -130,6 +131,7 @@ export function CastleDetailScreen({
     ? formatChineseSubtitleLine(content.subtitle, content.alias)
     : null;
   const hasCastleCardSales = content.castleCardLocations.length > 0;
+  const { isWideLayout, readableContentMaxWidth } = useAdaptiveLayout();
 
   return (
     <View style={styles.container}>
@@ -142,7 +144,17 @@ export function CastleDetailScreen({
         </Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          isWideLayout && {
+            maxWidth: readableContentMaxWidth,
+            alignSelf: 'center',
+            width: '100%',
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={[styles.badge, { backgroundColor: badgeColor }]}>
           <Text style={[styles.badgeText, { color: badgeTextColor }]}>
             {getSeriesLabel(castle.series, true)}

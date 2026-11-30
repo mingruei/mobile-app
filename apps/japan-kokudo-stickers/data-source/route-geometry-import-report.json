@@ -1,0 +1,8 @@
+{
+  "generatedAt": "2026-11-08T14:00:08.142Z",
+  "requested": 4,
+  "imported": 4,
+  "missing": [],
+  "output": "/Users/Jared/Projects/mobile-app/apps/japan-kokudo-stickers/assets/route-geometries.json",
+  "cacheDir": "/Users/Jared/Projects/mobile-app/apps/japan-kokudo-stickers/data-source/osm-overpass-cache"
+}

@@ -2,8 +2,8 @@ import config from '../app.config';
 
 describe('app.config', () => {
   it('defines user-facing and Android version metadata', () => {
-    expect(config.version).toBe('1.1.0');
-    expect(config.ios?.buildNumber).toBe('16');
+    expect(config.version).toBe('1.2.0');
+    expect(config.ios?.buildNumber).toBe('17');
     expect(config.android?.versionCode).toBe(15);
   });
 
@@ -27,6 +27,7 @@ describe('app.config', () => {
     const sceneManifest = config.ios?.infoPlist?.UIApplicationSceneManifest as
       | Record<string, unknown>
       | undefined;
+    expect(sceneManifest?.UIApplicationSupportsMultipleScenes).toBe(true);
     expect(sceneManifest?.UISceneConfigurations).toBeDefined();
   });
 

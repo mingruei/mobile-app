@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { CheckOption } from '../components/CheckOption';
 import { PlaceSearchField } from '../components/PlaceSearchField';
 import { colors } from '../constants/theme';
+import { useAdaptiveLayout } from '../hooks/useAdaptiveLayout';
 import { useMapProvider } from '../hooks/useMapProvider';
 import { useStationData } from '../hooks/useStationData';
 import { useStationProgress } from '../hooks/useStationProgress';
@@ -85,6 +86,7 @@ function PlannedStationRow({
 
 export function RoutePlanScreen({ onBack }: RoutePlanScreenProps) {
   const { t } = useI18n();
+  const { isWideLayout, readableContentMaxWidth } = useAdaptiveLayout();
   const { stations } = useStationData();
   const { getProgress, progressMap } = useStationProgress();
   const { mapProvider } = useMapProvider();
@@ -320,7 +322,17 @@ export function RoutePlanScreen({ onBack }: RoutePlanScreenProps) {
         <Text style={styles.topBarTitle}>{t('routePlan.title')}</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          isWideLayout && {
+            maxWidth: readableContentMaxWidth,
+            alignSelf: 'center',
+            width: '100%',
+          },
+        ]}
+        keyboardShouldPersistTaps="handled"
+      >
         <Text style={styles.intro}>{t('routePlan.intro')}</Text>
 
         <View style={styles.originSection}>

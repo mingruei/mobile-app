@@ -12,7 +12,7 @@ const isProductionBuild = process.env.EAS_BUILD_PROFILE === 'production';
 const config: ExpoConfig = {
   name: '北海道鄉村標誌磁鐵收集帳',
   slug: 'hokkaido-rural-magnets',
-  version: '1.0.1',
+  version: '1.1.0',
   orientation: 'default',
   icon: './assets/icon.png',
   userInterfaceStyle: 'light',
@@ -54,6 +54,7 @@ const config: ExpoConfig = {
       },
     ],
     './plugins/withFmtXcode26Fix.js',
+    './plugins/withIosSceneLifecycle.js',
     './plugins/withIosUsageDescriptions.js',
     './plugins/withHermesDsym.js',
     './plugins/withAndroidReleaseFileName.js',
@@ -63,7 +64,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.hokkaidorural.magnets',
-    buildNumber: '5',
+    buildNumber: '6',
     infoPlist: {
       NSLocationWhenInUseUsageDescription: permissionMessages.location,
       NSLocationAlwaysUsageDescription: permissionMessages.location,
@@ -76,7 +77,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: 'com.hokkaidorural.magnets',
-    versionCode: 5,
+    versionCode: 6,
     allowBackup: true,
     edgeToEdgeEnabled: true,
     softwareKeyboardLayoutMode: 'resize',

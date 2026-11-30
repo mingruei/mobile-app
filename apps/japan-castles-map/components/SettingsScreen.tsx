@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { colors } from '../constants/theme';
+import { useAdaptiveLayout } from '../hooks/useAdaptiveLayout';
 import { useCastleData } from '../hooks/useCastleData';
 import { useCastleGroups } from '../hooks/useCastleGroups';
 import { useCastleProgress } from '../hooks/useCastleProgress';
@@ -58,6 +59,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const [collectibleMessage, setCollectibleMessage] = useState<string | null>(null);
   const [collectibleError, setCollectibleError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const { isWideLayout, readableContentMaxWidth, modalMaxWidth } = useAdaptiveLayout();
 
   useEffect(() => {
     void import('../utils/collectibleBackup');
@@ -245,7 +247,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         onRequestClose={() => undefined}
       >
         <View style={styles.processingOverlay}>
-          <View style={styles.processingCard}>
+          <View style={[styles.processingCard, { maxWidth: modalMaxWidth }]}>
             <ActivityIndicator size="large" color={colors.original} />
             <Text style={styles.processingTitle}>
               {importPhase === 'preparing'
@@ -272,7 +274,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         onRequestClose={handleCancelImportMode}
       >
         <View style={styles.processingOverlay}>
-          <View style={styles.importModeCard}>
+          <View style={[styles.importModeCard, { maxWidth: modalMaxWidth }]}>
             <Text style={styles.processingTitle}>{t('settings.collectibleImportModeTitle')}</Text>
             <Text style={styles.processingHint}>{t('settings.collectibleImportModeHint')}</Text>
 
@@ -333,7 +335,16 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         <Text style={styles.title}>{t('settings.title')}</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          isWideLayout && {
+            maxWidth: readableContentMaxWidth,
+            alignSelf: 'center',
+            width: '100%',
+          },
+        ]}
+      >
         {Platform.OS === 'ios' ? (
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>{t('settings.mapProvider')}</Text>

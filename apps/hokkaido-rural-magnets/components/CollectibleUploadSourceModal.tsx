@@ -2,6 +2,7 @@ import { Modal, Platform, Pressable, StyleSheet, Text } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors } from '../constants/theme';
+import { useAdaptiveLayout } from '../hooks/useAdaptiveLayout';
 import { useI18n } from '../i18n';
 import type { CollectibleUploadSource } from '../utils/stationCollectibleUpload';
 import { DEFAULT_COLLECTIBLE_UPLOAD_SOURCES } from '../utils/stationCollectibleUpload';
@@ -40,6 +41,7 @@ export function CollectibleUploadSourceModal({
   onSelect,
 }: CollectibleUploadSourceModalProps) {
   const { t } = useI18n();
+  const { modalMaxWidth } = useAdaptiveLayout();
   const insets = useSafeAreaInsets();
   const bottomInset = Platform.OS === 'android' ? Math.max(insets.bottom, 16) : insets.bottom;
 
@@ -55,7 +57,10 @@ export function CollectibleUploadSourceModal({
         style={[styles.modalBackdrop, { paddingBottom: 16 + bottomInset }]}
         onPress={onClose}
       >
-        <Pressable style={styles.modalCard} onPress={(event) => event.stopPropagation()}>
+        <Pressable
+          style={[styles.modalCard, { maxWidth: modalMaxWidth }]}
+          onPress={(event) => event.stopPropagation()}
+        >
           <Text style={styles.modalTitle}>{title ?? t('station.collectibleChooseSource')}</Text>
           {sources.map((source) => (
             <Pressable

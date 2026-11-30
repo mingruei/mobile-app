@@ -101,6 +101,30 @@ describe('castleDataSync', () => {
       },
     });
     expect(mockedSaveCached).toHaveBeenCalledWith(bundle, REMOTE_MANIFEST);
+    expect(String(mockedFetch.mock.calls[0]?.[0])).toContain('data-manifest.json?v=');
+    expect(mockedFetch.mock.calls[0]?.[1]).toEqual(
+      expect.objectContaining({
+        cache: 'no-store',
+      }),
+    );
+  });
+
+  it('still returns the remote bundle when disk cache write fails', async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse(REMOTE_MANIFEST))
+      .mockResolvedValueOnce(jsonResponse(REMOTE_CASTLES))
+      .mockResolvedValueOnce(jsonResponse(REMOTE_CONTENT));
+    mockedSaveCached.mockRejectedValueOnce(new Error('disk full'));
+
+    await expect(syncRemoteCastleDataBundle(BUNDLED_CASTLE_DATA_VERSION)).resolves.toEqual({
+      version: REMOTE_MANIFEST.version,
+      updatedAt: REMOTE_MANIFEST.updatedAt,
+      releaseNotes: REMOTE_MANIFEST.releaseNotes,
+      castles: REMOTE_CASTLES,
+      contentByLocale: {
+        'zh-Hant': REMOTE_CONTENT,
+      },
+    });
   });
 
   it('aborts slow manifest requests', async () => {

@@ -4,6 +4,7 @@ import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-na
 import { CheckOption } from '../components/CheckOption';
 import { StationCollectibleUploadSection } from '../components/StationCollectibleUploadSection';
 import { colors } from '../constants/theme';
+import { useAdaptiveLayout } from '../hooks/useAdaptiveLayout';
 import { useDynamicTypeLayout } from '../hooks/useDynamicTypeLayout';
 import { useStationProgress } from '../hooks/useStationProgress';
 import { useI18n } from '../i18n';
@@ -46,6 +47,7 @@ export function StationDetailScreen({
   onRegisterUpload,
 }: StationDetailScreenProps) {
   const { t } = useI18n();
+  const { isWideLayout, readableContentMaxWidth } = useAdaptiveLayout();
   const { minTouchTarget, isLargeContentSize } = useDynamicTypeLayout();
   const { getProgress, toggleProgress } = useStationProgress();
   const progress = getProgress(station.id);
@@ -75,7 +77,17 @@ export function StationDetailScreen({
         </Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          isWideLayout && {
+            maxWidth: readableContentMaxWidth,
+            alignSelf: 'center',
+            width: '100%',
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         <Text style={styles.name}>{station.name}</Text>
         <Text style={styles.subtitle}>{nameSecondaryLine}</Text>
 

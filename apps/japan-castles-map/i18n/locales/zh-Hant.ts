@@ -4,6 +4,8 @@ export const zhHant: TranslationDictionary = {
   app: {
     title: '攻城師',
     subtitle: '日本 100 名城＋續 100 名城',
+    wideLayoutSelectCastle: '請從左側列表選擇名城以查看詳情',
+    wideLayoutMapHint: '點選「地圖」可在右側顯示地圖',
   },
   common: {
     all: '全部',

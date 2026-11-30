@@ -12,6 +12,7 @@ import {
 import ViewShot from 'react-native-view-shot';
 
 import { colors } from '../constants/theme';
+import { useAdaptiveLayout } from '../hooks/useAdaptiveLayout';
 import { useI18n } from '../i18n';
 import type { Station } from '../types/station';
 import type { StationGroup } from '../types/stationGroup';
@@ -45,16 +46,13 @@ export type GroupShowViewHandle = {
 const CAPTURE_HORIZONTAL_PADDING = 16;
 const SECTION_HORIZONTAL_PADDING = 14;
 const THUMBNAIL_GAP = 10;
-const THUMBNAIL_COLUMNS = 4;
 
-function computeThumbnailSize(galleryWidth: number): number {
-  if (galleryWidth <= 0) {
+function computeThumbnailSize(galleryWidth: number, columns: number): number {
+  if (galleryWidth <= 0 || columns <= 0) {
     return 0;
   }
 
-  return Math.floor(
-    (galleryWidth - THUMBNAIL_GAP * (THUMBNAIL_COLUMNS - 1)) / THUMBNAIL_COLUMNS,
-  );
+  return Math.floor((galleryWidth - THUMBNAIL_GAP * (columns - 1)) / columns);
 }
 
 function estimateGalleryWidth(screenWidth: number): number {
@@ -147,10 +145,15 @@ export const GroupShowView = forwardRef<GroupShowViewHandle, GroupShowViewProps>
   function GroupShowView({ group, castleById }, ref) {
   const { t, getRegionLabel, getPrefectureLabel } = useI18n();
   const { width: screenWidth } = useWindowDimensions();
+  const { galleryThumbnailColumns } = useAdaptiveLayout();
   const [galleryWidth, setGalleryWidth] = useState<number | null>(null);
   const thumbnailSize = useMemo(
-    () => computeThumbnailSize(galleryWidth ?? estimateGalleryWidth(screenWidth)),
-    [galleryWidth, screenWidth],
+    () =>
+      computeThumbnailSize(
+        galleryWidth ?? estimateGalleryWidth(screenWidth),
+        galleryThumbnailColumns,
+      ),
+    [galleryThumbnailColumns, galleryWidth, screenWidth],
   );
   const handleGalleryLayout = useCallback((width: number) => {
     setGalleryWidth((current) => (current === width ? current : width));

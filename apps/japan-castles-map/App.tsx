@@ -15,6 +15,7 @@ import { MapProviderProvider } from './hooks/useMapProvider';
 import { CastleGroupsProvider, useCastleGroups } from './hooks/useCastleGroups';
 import { CastleDataProvider, useCastles, useCastleData } from './hooks/useCastleData';
 import { CastleProgressProvider, useCastleProgress } from './hooks/useCastleProgress';
+import { useAdaptiveLayout } from './hooks/useAdaptiveLayout';
 import { useConditionalPortraitLock } from './hooks/useConditionalPortraitLock';
 import { I18nProvider, useI18n } from './i18n';
 import type { Castle, ProgressFilter, SeriesFilter } from './types/castle';
@@ -48,6 +49,7 @@ function AppContent() {
   const { showUpdateNotice, dismissUpdateNotice } = useCastleData();
   const { progressMap } = useCastleProgress();
   const { groups } = useCastleGroups();
+  const { isWideLayout, masterPaneWidth } = useAdaptiveLayout();
   useConditionalPortraitLock();
   const [screen, setScreen] = useState<Screen>('browse');
   const [returnScreen, setReturnScreen] = useState<MainScreen>('browse');
@@ -244,9 +246,11 @@ function AppContent() {
   };
 
   const isDetailOpen = screen === 'detail' && selectedCastle !== null;
+  const isDetailOverlay = isDetailOpen && !isWideLayout;
+  const showDetailInPane = isDetailOpen && isWideLayout;
   const isSettingsOpen = screen === 'settings';
   const isGroupsOpen = screen === 'groups';
-  const isOverlayOpen = isDetailOpen || isSettingsOpen || isGroupsOpen;
+  const isOverlayOpen = isDetailOverlay || isSettingsOpen || isGroupsOpen;
   const activeMainScreen: MainScreen =
     screen === 'browse' || screen === 'map' ? screen : returnScreen;
 
@@ -269,6 +273,44 @@ function AppContent() {
   const handleBackFromGroups = () => {
     setScreen(returnScreen);
   };
+
+  const browseListHeader = (
+    <BrowseListHeader
+      series={series}
+      progressFilter={progressFilter}
+      regionId={regionId}
+      prefecture={prefecture}
+      nameQuery={nameQuery}
+      prefectureOptions={prefectureOptions}
+      groupOptions={groupOptions}
+      groupId={groupFilterId}
+      resultCount={filteredCastles.length}
+      onSeriesChange={handleSeriesChange}
+      onProgressFilterChange={handleProgressFilterChange}
+      onGroupChange={handleGroupFilterChange}
+      onRegionChange={handleRegionChange}
+      onPrefectureChange={handlePrefectureChange}
+      onNameQueryChange={handleNameQueryChange}
+    />
+  );
+
+  const castleList = (
+    <CastleList
+      castles={filteredCastles}
+      onSelectCastle={openCastleDetail}
+      ListHeaderComponent={browseListHeader}
+    />
+  );
+
+  const detailScreen =
+    selectedCastle != null ? (
+      <CastleDetailScreen
+        castle={selectedCastle}
+        onBack={handleBackFromDetail}
+        onRequestUpload={(kind) => setDetailUploadPicker({ castleId: selectedCastle.id, kind })}
+        onRegisterUpload={registerDetailUploadHandler}
+      />
+    ) : null;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
@@ -322,45 +364,32 @@ function AppContent() {
             </View>
           ) : null}
 
-          {activeMainScreen === 'browse' ? (
-            <CastleList
-              castles={filteredCastles}
-              onSelectCastle={openCastleDetail}
-              ListHeaderComponent={
-                <BrowseListHeader
-                  series={series}
-                  progressFilter={progressFilter}
-                  regionId={regionId}
-                  prefecture={prefecture}
-                  nameQuery={nameQuery}
-                  prefectureOptions={prefectureOptions}
-                  groupOptions={groupOptions}
-                  groupId={groupFilterId}
-                  resultCount={filteredCastles.length}
-                  onSeriesChange={handleSeriesChange}
-                  onProgressFilterChange={handleProgressFilterChange}
-                  onGroupChange={handleGroupFilterChange}
-                  onRegionChange={handleRegionChange}
-                  onPrefectureChange={handlePrefectureChange}
-                  onNameQueryChange={handleNameQueryChange}
-                />
-              }
-            />
+          {isWideLayout ? (
+            <View style={styles.wideBody}>
+              <View style={[styles.masterPane, { width: masterPaneWidth }]}>{castleList}</View>
+              <View style={styles.detailPane}>
+                {showDetailInPane && detailScreen ? (
+                  detailScreen
+                ) : activeMainScreen === 'map' ? (
+                  <CastleMap castles={filteredCastles} onSelectCastle={openCastleDetail} />
+                ) : (
+                  <View style={styles.widePlaceholder}>
+                    <Text style={styles.widePlaceholderTitle}>{t('app.wideLayoutSelectCastle')}</Text>
+                    <Text style={styles.widePlaceholderHint}>{t('app.wideLayoutMapHint')}</Text>
+                  </View>
+                )}
+              </View>
+            </View>
+          ) : activeMainScreen === 'browse' ? (
+            castleList
           ) : (
             <CastleMap castles={filteredCastles} onSelectCastle={openCastleDetail} />
           )}
         </View>
 
-        {isDetailOpen ? (
+        {isDetailOverlay && detailScreen ? (
           <SafeAreaView style={styles.detailLayer} edges={['top', 'left', 'right', 'bottom']}>
-            <CastleDetailScreen
-              castle={selectedCastle}
-              onBack={handleBackFromDetail}
-              onRequestUpload={(kind) =>
-                setDetailUploadPicker({ castleId: selectedCastle.id, kind })
-              }
-              onRegisterUpload={registerDetailUploadHandler}
-            />
+            {detailScreen}
           </SafeAreaView>
         ) : null}
 
@@ -447,6 +476,41 @@ const styles = StyleSheet.create({
   },
   mainContent: {
     flex: 1,
+  },
+  wideBody: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  masterPane: {
+    flexShrink: 0,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderRightColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  detailPane: {
+    flex: 1,
+    minWidth: 0,
+    backgroundColor: colors.background,
+  },
+  widePlaceholder: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+    gap: 10,
+  },
+  widePlaceholderTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: colors.text,
+    textAlign: 'center',
+    lineHeight: 24,
+  },
+  widePlaceholderHint: {
+    fontSize: 14,
+    color: colors.textMuted,
+    textAlign: 'center',
+    lineHeight: 20,
   },
   detailLayer: {
     ...StyleSheet.absoluteFillObject,

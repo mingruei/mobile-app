@@ -1,17 +1,21 @@
 {
-  "version": 5,
-  "updatedAt": "2026-08-21T01:26:00.000Z",
+  "version": 6,
+  "updatedAt": "2026-11-29T01:11:23.935Z",
   "releaseNotes": [
-    "修正名城說明與御城印相關用語（繁體中文）",
-    "更新部分名城的章印販售時間資訊"
+    "更新城卡販售資訊：岐阜城新增岐阜市歴史博物館（2026/11/3 起）",
+    "米子城山陰歴史館休館註記、秋田城庫存再販資訊"
   ],
   "files": {
     "castles": {
-      "path": "castles.json"
+      "path": "castles.json",
+      "size": 107285,
+      "sha256": "4c568dc0c020bc73723bcae4c68e2940d31ce519333c0ad95e82ccd431352490"
     },
     "content": {
       "path": "castle-content.zh-Hant.json",
-      "locale": "zh-Hant"
+      "locale": "zh-Hant",
+      "size": 358850,
+      "sha256": "8c852557698797f692d2369f1a68a10928d38e641a35561e82e83d1eb659276f"
     }
   }
 }

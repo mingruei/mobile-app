@@ -5,6 +5,7 @@ import {
   applyWatchProgress,
   parseWatchProgress,
   parseWatchTransferProgress,
+  parseWatchSaved,
   watchEventMessage,
   watchSavedId,
 } from '../watchProgress';
@@ -55,6 +56,28 @@ describe('watch progress', () => {
     });
   });
 
+  it('does not let a later watch ping un-hear a phone-marked episode', () => {
+    const { library, episodeId } = showWithEpisode();
+    const heard: LibraryData = {
+      ...library,
+      progressByEpisode: {
+        [episodeId]: {
+          positionMillis: 90_000,
+          durationMillis: 600_000,
+          updatedAt: '2026-10-03T00:30:00.000Z',
+          completed: true,
+        },
+      },
+    };
+    const report = parseWatchProgress({
+      episodeId,
+      positionMillis: 91_000,
+      durationMillis: 600_000,
+      completed: false,
+    });
+    expect(applyWatchProgress(heard, report!, '2026-10-03T01:00:00.000Z')).toBe(heard);
+  });
+
   it('ignores a report for an unknown episode and a full watch', () => {
     const { library } = showWithEpisode();
     expect(parseWatchProgress({ positionMillis: 1 })).toBeNull();
@@ -83,5 +106,15 @@ describe('watch progress', () => {
     expect(watchSavedId({ watchSaved: 'ep_1', bytes: 2048 })).toBe('ep_1');
     expect(watchSavedId({ watchSaved: 'ep_1', bytes: 0 })).toBeNull();
     expect(watchSavedId({ watchSaved: 'ep_1' })).toBe('ep_1');
+    expect(parseWatchSaved({ watchSaved: 'ep_1', bytes: 0 })).toEqual({
+      episodeId: 'ep_1',
+      bytes: 0,
+      accepted: false,
+    });
+    expect(parseWatchSaved({ watchSaved: 'ep_1', bytes: 2048 })).toEqual({
+      episodeId: 'ep_1',
+      bytes: 2048,
+      accepted: true,
+    });
   });
 });

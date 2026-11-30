@@ -1,21 +1,43 @@
-const { withDangerousMod } = require('@expo/config-plugins');
-const fs = require('fs');
-const path = require('path');
+const { withAppDelegate, withInfoPlist } = require('expo/config-plugins');
 
+const MARKER = '// scene lifecycle (withIosSceneLifecycle.js)';
+
+// Exact window startup block from the Expo SDK 54 AppDelegate.swift template.
 const WINDOW_BLOCK = `#if os(iOS) || os(tvOS)
     window = UIWindow(frame: UIScreen.main.bounds)
     factory.startReactNative(
       withModuleName: "main",
       in: window,
       launchOptions: launchOptions)
-#endif`;
+#endif
+`;
 
-const DEV_LAUNCHER_IMPORT = `#if canImport(EXDevLauncher)
+const DEBUG_IMPORT = `#if DEBUG
 import EXDevLauncher
 #endif
 `;
 
+const SCENE_CONFIG_METHOD = `
+  // iPhone Duo (and Split View) can connect scenes with roles beyond the single
+  // UIWindowSceneSessionRoleApplication entry in Info.plist. Always bind our SceneDelegate.
+  // Not an override: ExpoAppDelegate does not implement this UIApplicationDelegate hook.
+  public func application(
+    _ application: UIApplication,
+    configurationForConnecting connectingSceneSession: UISceneSession,
+    options: UIScene.ConnectionOptions
+  ) -> UISceneConfiguration {
+    let configuration = UISceneConfiguration(
+      name: "Default Configuration",
+      sessionRole: connectingSceneSession.role
+    )
+    configuration.delegateClass = SceneDelegate.self
+    return configuration
+  }
+`;
+
 const SCENE_DELEGATE = `
+${MARKER}
+@objc(SceneDelegate)
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
 
@@ -24,90 +46,172 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     willConnectTo session: UISceneSession,
     options connectionOptions: UIScene.ConnectionOptions
   ) {
-    guard let windowScene = scene as? UIWindowScene,
-      let appDelegate = UIApplication.shared.delegate as? AppDelegate,
-      let factory = appDelegate.reactNativeFactory
-    else { return }
+    guard let windowScene = scene as? UIWindowScene else {
+      return
+    }
+
+    guard let appDelegate = UIApplication.shared.delegate as? AppDelegate else {
+      assertionFailure("SceneDelegate: UIApplication.shared.delegate is not AppDelegate")
+      return
+    }
+
+    guard let factory = appDelegate.reactNativeFactory ?? appDelegate.factory else {
+      assertionFailure("SceneDelegate: React Native factory is missing")
+      return
+    }
+
+    // Cold-launch deep links arrive here, not in AppDelegate launch options.
+    var launchOptions: [UIApplication.LaunchOptionsKey: Any] = [:]
+    if let url = connectionOptions.urlContexts.first?.url {
+      launchOptions[.url] = url
+      _ = appDelegate.application(UIApplication.shared, open: url, options: [:])
+    } else if let activity = connectionOptions.userActivities.first(where: {
+      $0.activityType == NSUserActivityTypeBrowsingWeb
+    }), let url = activity.webpageURL {
+      launchOptions[.url] = url
+      _ = appDelegate.application(
+        UIApplication.shared,
+        continue: activity,
+        restorationHandler: { _ in })
+    }
+
+    // Duo can reconnect / activate another display. Prefer moving the existing
+    // React root to the newly connecting scene instead of starting RN twice.
+    if appDelegate.didStartReactNative, let existingRoot = appDelegate.window?.rootViewController {
+      let window = UIWindow(windowScene: windowScene)
+      window.backgroundColor = .white
+      window.rootViewController = existingRoot
+      window.makeKeyAndVisible()
+      self.window = window
+      appDelegate.window = window
+      return
+    }
 
     let window = UIWindow(windowScene: windowScene)
+    window.backgroundColor = .white
+    self.window = window
+    appDelegate.window = window
+
     factory.startReactNative(
       withModuleName: "main",
       in: window,
-      launchOptions: appDelegate.launchOptions
-    )
-    appDelegate.window = window
-    self.window = window
+      launchOptions: launchOptions.isEmpty ? nil : launchOptions)
     window.makeKeyAndVisible()
+    appDelegate.didStartReactNative = true
 
-#if DEBUG && canImport(EXDevLauncher)
+    // expo-dev-client installs a deferred (empty) root view during startReactNative,
+    // then expects autoSetupStart(window) to show the launcher / load Metro.
+    // With UIScene the AppDelegateSubscriber skips that call because the window
+    // did not exist yet during didFinishLaunching — finish it here.
+#if DEBUG
     EXDevLauncherController.sharedInstance().autoSetupStart(window)
+    window.makeKeyAndVisible()
 #endif
+  }
 
-    for context in connectionOptions.urlContexts {
-      _ = RCTLinkingManager.application(UIApplication.shared, open: context.url, options: [:])
-    }
-    for activity in connectionOptions.userActivities {
-      _ = RCTLinkingManager.application(
-        UIApplication.shared,
-        continue: activity,
-        restorationHandler: { _ in }
-      )
-    }
+  func sceneDidBecomeActive(_ scene: UIScene) {
+    window?.makeKeyAndVisible()
   }
 
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+    guard let appDelegate = UIApplication.shared.delegate as? AppDelegate else { return }
     for context in URLContexts {
-      _ = RCTLinkingManager.application(UIApplication.shared, open: context.url, options: [:])
+      _ = appDelegate.application(UIApplication.shared, open: context.url, options: [:])
     }
   }
 
   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
-    _ = RCTLinkingManager.application(
+    guard let appDelegate = UIApplication.shared.delegate as? AppDelegate else { return }
+    _ = appDelegate.application(
       UIApplication.shared,
       continue: userActivity,
-      restorationHandler: { _ in }
-    )
+      restorationHandler: { _ in })
   }
 }
 `;
 
-function withIosSceneLifecycle(config) {
-  return withDangerousMod(config, [
-    'ios',
-    async (config) => {
-      const projectRoot = config.modRequest.platformProjectRoot;
-      const matches = [];
-      for (const entry of fs.readdirSync(projectRoot)) {
-        const candidate = path.join(projectRoot, entry, 'AppDelegate.swift');
-        if (fs.existsSync(candidate)) matches.push(candidate);
-      }
-      if (matches.length !== 1) {
-        throw new Error('Failed to find AppDelegate.swift for the UIScene lifecycle.');
-      }
+function patchAppDelegate(contents) {
+  if (contents.includes(MARKER)) {
+    return contents;
+  }
 
-      let source = fs.readFileSync(matches[0], 'utf8');
-      if (!source.includes('var launchOptions:')) {
-        source = source.replace(
-          'var reactNativeFactory: RCTReactNativeFactory?\n',
-          'var reactNativeFactory: RCTReactNativeFactory?\n  var launchOptions: [UIApplication.LaunchOptionsKey: Any]?\n',
-        );
-      }
-      if (source.includes(WINDOW_BLOCK)) {
-        source = source.replace(WINDOW_BLOCK, 'self.launchOptions = launchOptions');
-      }
-      if (!source.includes('import EXDevLauncher') && !source.includes('canImport(EXDevLauncher)')) {
-        source = source.replace(
-          /(import ReactAppDependencyProvider\n)/,
-          `$1${DEV_LAUNCHER_IMPORT}`,
-        );
-      }
-      if (!source.includes('class SceneDelegate')) {
-        source = `${source.trimEnd()}\n${SCENE_DELEGATE}`;
-      }
-      fs.writeFileSync(matches[0], source);
-      return config;
-    },
-  ]);
+  if (contents.includes('ExpoAppSceneDelegate') || contents.includes('class SceneDelegate')) {
+    throw new Error(
+      'withIosSceneLifecycle: AppDelegate already has scene support. Remove this plugin after upgrading to Expo SDK 57+ with enableSceneSupport, or SDK 58+.',
+    );
+  }
+
+  if (!contents.includes(WINDOW_BLOCK)) {
+    throw new Error(
+      'withIosSceneLifecycle: the Expo SDK 54 window block was not found in AppDelegate.swift. ' +
+        'If another plugin edited it, update this plugin; if Expo already adopted UIScene, remove this plugin.',
+    );
+  }
+
+  let next = contents.replace(
+    WINDOW_BLOCK,
+    '    // Window + React Native startup happens in SceneDelegate (iOS 27 / Xcode 27).\n',
+  );
+
+  if (!next.includes('import EXDevLauncher')) {
+    next = next.replace(
+      'import ReactAppDependencyProvider\n',
+      `import ReactAppDependencyProvider\n${DEBUG_IMPORT}`,
+    );
+  }
+
+  if (!next.includes('didStartReactNative')) {
+    next = next.replace(
+      '  var reactNativeFactory: RCTReactNativeFactory?\n',
+      '  var reactNativeFactory: RCTReactNativeFactory?\n' +
+        '  /// Ensures React Native / Dev Launcher start only once across Duo cover+inner scenes.\n' +
+        '  var didStartReactNative = false\n',
+    );
+  }
+
+  if (!next.includes('configurationForConnecting')) {
+    // Insert before Linking API open-url override when present.
+    const linkingMarker = '  // Linking API\n';
+    if (next.includes(linkingMarker)) {
+      next = next.replace(linkingMarker, `${SCENE_CONFIG_METHOD}\n${linkingMarker}`);
+    } else {
+      // Fallback: append before the closing brace of AppDelegate.
+      next = next.replace(
+        /^}$/m,
+        `${SCENE_CONFIG_METHOD}}\n`,
+      );
+    }
+  }
+
+  return next + SCENE_DELEGATE;
+}
+
+function withIosSceneLifecycle(config) {
+  config = withInfoPlist(config, (mod) => {
+    mod.modResults.UIApplicationSceneManifest = {
+      // Duo can host more than one window on the inner display.
+      UIApplicationSupportsMultipleScenes: true,
+      UISceneConfigurations: {
+        UIWindowSceneSessionRoleApplication: [
+          {
+            UISceneConfigurationName: 'Default Configuration',
+            // @objc(SceneDelegate) — avoid PRODUCT_MODULE_NAME lookup failures.
+            UISceneDelegateClassName: 'SceneDelegate',
+          },
+        ],
+      },
+    };
+    return mod;
+  });
+
+  return withAppDelegate(config, (mod) => {
+    if (mod.modResults.language !== 'swift') {
+      throw new Error('withIosSceneLifecycle expects a Swift AppDelegate.');
+    }
+    mod.modResults.contents = patchAppDelegate(mod.modResults.contents);
+    return mod;
+  });
 }
 
 module.exports = withIosSceneLifecycle;
+module.exports.patchAppDelegate = patchAppDelegate;

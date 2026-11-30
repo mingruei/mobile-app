@@ -7,7 +7,7 @@ final class PhoneWatchSession: NSObject, WCSessionDelegate {
   var onProgress: (([String: Any]) -> Void)?
   private var started = false
   private let transferLock = NSLock()
-  private var pendingTransfers: [PendingEpisodeTransfer] = []
+  private var pendingDownloadRequests: [[String: Any]] = []
   private var trackedTransfers: [ObjectIdentifier: TrackedFileTransfer] = [:]
   private var progressTimer: Timer?
   private var lastProgressEmitAt: [String: TimeInterval] = [:]
@@ -35,7 +35,8 @@ final class PhoneWatchSession: NSObject, WCSessionDelegate {
     positionMillis: Double,
     startPlayback: Bool,
     publishedAt: String?,
-    episodeOrder: String
+    episodeOrder: String,
+    enclosureUrl: String?
   ) throws {
     guard WCSession.isSupported() else {
       throw watchError("這支手機不能連 Apple Watch。")
@@ -44,33 +45,39 @@ final class PhoneWatchSession: NSObject, WCSessionDelegate {
     guard FileManager.default.fileExists(atPath: fileURL.path) else {
       throw watchError("手機上找不到這一集的音檔。")
     }
-    guard fileByteCount(fileURL) > 0 else {
+    let bytes = fileByteCount(fileURL)
+    guard bytes > 0 else {
       throw watchError("手機上的音檔是空的，沒有傳到手表。")
     }
-    var metadata: [String: Any] = [
+    let remote = enclosureUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !remote.isEmpty, let parsed = URL(string: remote), parsed.scheme == "http" || parsed.scheme == "https" else {
+      throw watchError("這一集沒有可給手表下載的網址。")
+    }
+    // WCSession transferFile leaves APFS clones that collapse to 0 bytes on watch.
+    // Ask the watch to download the enclosure itself and keep an owned local copy.
+    var payload: [String: Any] = [
+      "watchDownloadEpisode": true,
       "episodeId": episodeId,
       "title": title,
       "showTitle": showTitle,
       "positionMillis": positionMillis,
       "startPlayback": startPlayback,
       "episodeOrder": episodeOrder == "oldest" ? "oldest" : "newest",
+      "enclosureUrl": remote,
+      "bytes": NSNumber(value: bytes),
     ]
     if let publishedAt, !publishedAt.isEmpty {
-      metadata["publishedAt"] = publishedAt
+      payload["publishedAt"] = publishedAt
     }
-    let transfer = PendingEpisodeTransfer(
-      url: fileURL,
-      metadata: metadata
-    )
     start()
     let session = WCSession.default
     guard session.activationState == .activated else {
       transferLock.lock()
-      pendingTransfers.append(transfer)
+      pendingDownloadRequests.append(payload)
       transferLock.unlock()
       return
     }
-    try deliver(transfer, session: session)
+    try deliverDownloadRequest(payload, session: session)
   }
 
   func deleteEpisodeOnWatch(episodeId: String) {
@@ -95,52 +102,46 @@ final class PhoneWatchSession: NSObject, WCSessionDelegate {
   ) {
     guard activationState == .activated else { return }
     transferLock.lock()
-    let batch = pendingTransfers
-    pendingTransfers = []
+    let batch = pendingDownloadRequests
+    pendingDownloadRequests = []
     transferLock.unlock()
     if session.isPaired, session.isWatchAppInstalled {
-      for transfer in batch where FileManager.default.fileExists(atPath: transfer.url.path) {
-        enqueueTransfer(transfer, session: session)
+      for payload in batch {
+        try? deliverDownloadRequest(payload, session: session)
       }
     }
     emit(session.receivedApplicationContext)
   }
 
-  private func deliver(_ transfer: PendingEpisodeTransfer, session: WCSession) throws {
+  private func deliverDownloadRequest(_ payload: [String: Any], session: WCSession) throws {
     guard session.isPaired else {
       throw watchError("這支手機沒有配對 Apple Watch。")
     }
     guard session.isWatchAppInstalled else {
       throw watchError("手表上的續播還沒裝好。把手表解鎖，等「續播」出現後再傳。")
     }
-    guard enqueueTransfer(transfer, session: session) else {
-      throw watchError("手機上的音檔是空的，沒有傳到手表。")
-    }
-  }
-
-  @discardableResult
-  private func enqueueTransfer(_ transfer: PendingEpisodeTransfer, session: WCSession) -> Bool {
-    let bytes = fileByteCount(transfer.url)
-    guard bytes > 0 else { return false }
-    var metadata = transfer.metadata
-    metadata["bytes"] = NSNumber(value: bytes)
-    let fileTransfer = session.transferFile(transfer.url, metadata: metadata)
-    track(fileTransfer, expectedBytes: bytes)
-    let episodeId = stringValue(metadata["episodeId"]) ?? ""
+    let episodeId = stringValue(payload["episodeId"]) ?? ""
+    let expected = int64Value(payload["bytes"])
     emitTransferProgress(
       episodeId: episodeId,
-      title: stringValue(metadata["title"]) ?? "",
-      showTitle: stringValue(metadata["showTitle"]) ?? "",
-      positionMillis: numberValue(metadata["positionMillis"]),
-      startPlayback: boolValue(metadata["startPlayback"]),
-      publishedAt: stringValue(metadata["publishedAt"]),
-      episodeOrder: stringValue(metadata["episodeOrder"]) ?? "newest",
+      title: stringValue(payload["title"]) ?? "",
+      showTitle: stringValue(payload["showTitle"]) ?? "",
+      positionMillis: numberValue(payload["positionMillis"]),
+      startPlayback: boolValue(payload["startPlayback"]),
+      publishedAt: stringValue(payload["publishedAt"]),
+      episodeOrder: stringValue(payload["episodeOrder"]) ?? "newest",
       written: 0,
-      expected: bytes,
+      expected: expected,
       force: true,
-      notifyWatch: true
+      notifyWatch: false
     )
-    return true
+    if session.isReachable {
+      session.sendMessage(payload, replyHandler: nil, errorHandler: { _ in
+        session.transferUserInfo(payload)
+      })
+    } else {
+      session.transferUserInfo(payload)
+    }
   }
 
   private func track(_ fileTransfer: WCSessionFileTransfer, expectedBytes: Int64) {
@@ -354,6 +355,10 @@ final class PhoneWatchSession: NSObject, WCSessionDelegate {
 
   func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
     if deliverWatchNotice(message) { return }
+    if boolValue(message["watchTransferProgress"]) {
+      DispatchQueue.main.async { self.onProgress?(message) }
+      return
+    }
     emit(message)
   }
 
@@ -363,6 +368,10 @@ final class PhoneWatchSession: NSObject, WCSessionDelegate {
 
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
     if deliverWatchNotice(userInfo) { return }
+    if boolValue(userInfo["watchTransferProgress"]) {
+      DispatchQueue.main.async { self.onProgress?(userInfo) }
+      return
+    }
     emit(userInfo)
   }
 
@@ -393,11 +402,6 @@ final class PhoneWatchSession: NSObject, WCSessionDelegate {
   }
 }
 
-private struct PendingEpisodeTransfer {
-  let url: URL
-  let metadata: [String: Any]
-}
-
 private struct TrackedFileTransfer {
   let transfer: WCSessionFileTransfer
   let episodeId: String
@@ -419,6 +423,16 @@ private struct SendEpisodeOptions: Record {
   @Field var startPlayback: Bool = false
   @Field var publishedAt: String?
   @Field var episodeOrder: String = "newest"
+  @Field var enclosureUrl: String?
+}
+
+private struct ArmNextLocalOptions: Record {
+  @Field var uri: String = ""
+  @Field var positionMillis: Double = 0
+  @Field var title: String = ""
+  @Field var showTitle: String = ""
+  @Field var episodeId: String = ""
+  @Field var showId: String = ""
 }
 
 private func progressPayload(_ payload: [String: Any]) -> [String: Any]? {
@@ -504,7 +518,7 @@ private func watchError(_ message: String) -> NSError {
 public class WatchTransferModule: Module {
   public func definition() -> ModuleDefinition {
     Name("WatchTransfer")
-    Events("progress", "playback")
+    Events("progress", "playback", "siriPlay")
     onCreateDefinition()
     playLocalDefinition()
     loadLocalDefinition()
@@ -517,6 +531,10 @@ public class WatchTransferModule: Module {
     preparePlaybackDefinition()
     sendEpisodeDefinition()
     deleteEpisodeDefinition()
+    consumePendingPlayDefinition()
+    armNextLocalDefinition()
+    clearArmedNextLocalDefinition()
+    scheduleArmedNextLocalDefinition()
   }
 
   private func onCreateDefinition() -> AnyDefinition {
@@ -528,6 +546,10 @@ public class WatchTransferModule: Module {
       LocalPlayer.shared.onUpdate = { [weak self] payload in
         self?.sendEvent("playback", payload)
       }
+      PendingPlayRequest.observe { [weak self] in
+        self?.sendEvent("siriPlay", ["source": "siri"])
+      }
+      AudioFlowAppShortcuts.updateAppShortcutParameters()
     }
   }
 
@@ -600,7 +622,8 @@ public class WatchTransferModule: Module {
         positionMillis: options.positionMillis,
         startPlayback: options.startPlayback,
         publishedAt: options.publishedAt,
-        episodeOrder: options.episodeOrder
+        episodeOrder: options.episodeOrder,
+        enclosureUrl: options.enclosureUrl
       )
     }
   }
@@ -608,6 +631,37 @@ public class WatchTransferModule: Module {
   private func deleteEpisodeDefinition() -> AnyDefinition {
     Function("deleteEpisodeOnWatch") { (episodeId: String) -> Void in
       PhoneWatchSession.shared.deleteEpisodeOnWatch(episodeId: episodeId)
+    }
+  }
+
+  private func consumePendingPlayDefinition() -> AnyDefinition {
+    Function("consumePendingPlay") { () -> Bool in
+      PendingPlayRequest.consume()
+    }
+  }
+
+  private func armNextLocalDefinition() -> AnyDefinition {
+    Function("armNextLocal") { (options: ArmNextLocalOptions) -> Void in
+      LocalPlayer.shared.armNext(
+        uri: options.uri,
+        positionMillis: options.positionMillis,
+        title: options.title,
+        showTitle: options.showTitle,
+        episodeId: options.episodeId,
+        showId: options.showId
+      )
+    }
+  }
+
+  private func clearArmedNextLocalDefinition() -> AnyDefinition {
+    Function("clearArmedNextLocal") { () -> Void in
+      LocalPlayer.shared.clearArmedNext()
+    }
+  }
+
+  private func scheduleArmedNextLocalDefinition() -> AnyDefinition {
+    Function("scheduleArmedNextLocal") { (delaySeconds: Double) -> Void in
+      LocalPlayer.shared.scheduleArmedNext(after: delaySeconds)
     }
   }
 }

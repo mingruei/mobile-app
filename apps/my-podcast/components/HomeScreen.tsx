@@ -21,9 +21,10 @@ type Props = {
   shows: ShowCard[];
   onOpenShow: (showId: string) => void;
   onAdd: () => void;
+  onOpenHistory: () => void;
 };
 
-export function HomeScreen({ continueListening, shows, onOpenShow, onAdd }: Props) {
+export function HomeScreen({ continueListening, shows, onOpenShow, onAdd, onOpenHistory }: Props) {
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <View style={styles.heading}>
@@ -89,6 +90,11 @@ export function HomeScreen({ continueListening, shows, onOpenShow, onAdd }: Prop
       ) : null}
 
       <BigButton label="加入節目" onPress={onAdd} />
+      <Pressable accessibilityRole="button" onPress={onOpenHistory} style={styles.historyLink}>
+        <Text style={styles.historyLabel} maxFontSizeMultiplier={1.2}>
+          下載與傳輸歷程
+        </Text>
+      </Pressable>
     </ScrollView>
   );
 }
@@ -114,55 +120,64 @@ const styles = StyleSheet.create({
   },
   lead: {
     fontSize: fonts.body,
-    lineHeight: 30,
+    lineHeight: 24,
     color: colors.muted,
   },
   continue: {
     backgroundColor: colors.card,
-    borderRadius: 20,
-    padding: 18,
-    gap: 6,
-    borderWidth: 2,
+    borderRadius: 16,
+    padding: 14,
+    gap: 4,
+    borderWidth: 1,
     borderColor: colors.accent,
   },
   kicker: {
     color: colors.accent,
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: fonts.meta,
+    fontWeight: '700',
   },
   episode: {
     color: colors.ink,
-    fontSize: 24,
-    fontWeight: '800',
+    fontSize: fonts.section,
+    fontWeight: '700',
   },
   meta: {
     color: colors.muted,
-    fontSize: fonts.body,
+    fontSize: fonts.meta,
   },
   empty: {
     color: colors.ink,
     fontSize: fonts.body,
-    lineHeight: 30,
+    lineHeight: 24,
   },
   section: {
     gap: 10,
   },
   sectionTitle: {
     fontSize: fonts.section,
-    fontWeight: '800',
+    fontWeight: '700',
     color: colors.ink,
   },
   show: {
     backgroundColor: colors.card,
-    borderRadius: 16,
-    padding: 16,
-    gap: 4,
+    borderRadius: 12,
+    padding: 14,
+    gap: 2,
     borderWidth: 1,
     borderColor: colors.line,
   },
   showTitle: {
     color: colors.ink,
-    fontSize: 22,
-    fontWeight: '800',
+    fontSize: fonts.body,
+    fontWeight: '700',
+  },
+  historyLink: {
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  historyLabel: {
+    fontSize: fonts.body,
+    color: colors.accent,
+    fontWeight: '600',
   },
 });

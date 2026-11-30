@@ -3,6 +3,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AddShowScreen } from './components/AddShowScreen';
+import { HistoryScreen } from './components/HistoryScreen';
 import { HomeScreen } from './components/HomeScreen';
 import { MiniPlayer } from './components/MiniPlayer';
 import { PlayerScreen } from './components/PlayerScreen';
@@ -104,6 +105,14 @@ export default function App() {
                     podcast.clearAddError();
                     podcast.setScreen({ name: 'add' });
                   }}
+                  onOpenHistory={() => podcast.setScreen({ name: 'history' })}
+                />
+              ) : null}
+
+              {podcast.screen.name === 'history' ? (
+                <HistoryScreen
+                  entries={podcast.history}
+                  onBack={() => podcast.setScreen({ name: 'home' })}
                 />
               ) : null}
 

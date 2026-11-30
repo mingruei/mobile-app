@@ -12,7 +12,7 @@ const isProductionBuild = process.env.EAS_BUILD_PROFILE === 'production';
 const config: ExpoConfig = {
   name: '攻城師',
   slug: 'japan-castles-map',
-  version: '1.4.3',
+  version: '1.5.0',
   orientation: 'default',
   icon: './assets/icon.png',
   userInterfaceStyle: 'light',
@@ -60,6 +60,9 @@ const config: ExpoConfig = {
         },
       },
     ],
+    // Required for Xcode 27 / iOS 27 SDK while remaining on Expo SDK 54.
+    // Remove after upgrading to Expo SDK 57+ (enableSceneSupport) or SDK 58+.
+    './plugins/withIosSceneLifecycle.js',
     './plugins/withAndroidPlayCompliance.js',
     './plugins/withFmtXcode26Fix.js',
     './plugins/withIosUsageDescriptions.js',
@@ -76,7 +79,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.japancastles.map',
-    buildNumber: '16',
+    buildNumber: '17',
     infoPlist: {
       NSLocationWhenInUseUsageDescription: permissionMessages.location,
       NSLocationAlwaysUsageDescription: permissionMessages.location,

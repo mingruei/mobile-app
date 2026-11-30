@@ -3,6 +3,8 @@ import type { TranslationDictionary } from '../types';
 export const zhHant: TranslationDictionary = {
   app: {
     title: '道の駅磁鐵',
+    wideLayoutSelectStation: '請從左側列表選擇道之駅以查看詳情',
+    wideLayoutMapHint: '點選「地圖」可在右側顯示地圖',
   },
   common: {
     all: '全部',

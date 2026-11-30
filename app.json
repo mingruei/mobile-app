@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "extra": {
+      "eas": {
+        "projectId": "c039e964-c3c7-4225-9c41-daf085136a7b"
+      }
+    },
+    "owner": "mingruas-team",
+    "ios": {
+      "bundleIdentifier": "com.mingrua.mobile-app"
+    }
+  }
+}

@@ -1394,11 +1394,17 @@
     "alias": "稻葉山城",
     "castleCardLocations": [
       {
+        "label": "岐阜市歴史博物館",
+        "googleLabel": "岐阜市歴史博物館",
+        "latitude": 35.433417,
+        "longitude": 136.77278,
+        "businessHours": "2026/11/3 起"
+      },
+      {
         "label": "加藤榮三・東一紀念美術館",
         "googleLabel": "加藤栄三･東一記念美術館",
         "latitude": 35.433611,
-        "longitude": 136.7825,
-        "businessHours": "2025/10/23 起"
+        "longitude": 136.7825
       }
     ]
   },
@@ -3854,7 +3860,7 @@
         "googleLabel": "秋田市立秋田城跡歴史資料館",
         "latitude": 39.739722,
         "longitude": 140.0825,
-        "businessHours": "請洽詢秋田城跡歷史資料館"
+        "businessHours": "庫存售完，預計明年 4 月中旬再販；請向現場確認"
       }
     ]
   },
@@ -5928,7 +5934,7 @@
         "googleLabel": "米子市立山陰歴史館",
         "latitude": 35.428889,
         "longitude": 133.328333,
-        "businessHours": "請洽詢米子城跡三之丸番所或米子市立山陰歷史館"
+        "businessHours": "2026/11/1 起休館；請改洽米子まちなか観光案内所"
       },
       {
         "label": "米子まちなか観光案内所",

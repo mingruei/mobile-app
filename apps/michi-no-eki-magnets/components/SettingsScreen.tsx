@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { colors } from '../constants/theme';
+import { useAdaptiveLayout } from '../hooks/useAdaptiveLayout';
 import { useStationData } from '../hooks/useStationData';
 import { useStationGroups } from '../hooks/useStationGroups';
 import { useStationProgress } from '../hooks/useStationProgress';
@@ -39,6 +40,7 @@ function waitForProcessingOverlay(): Promise<void> {
 
 export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const { t } = useI18n();
+  const { isWideLayout, readableContentMaxWidth, modalMaxWidth } = useAdaptiveLayout();
   const { mapProvider, setMapProvider } = useMapProvider();
   const { reloadProgressMap } = useStationProgress();
   const { reloadGroups } = useStationGroups();
@@ -244,7 +246,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         onRequestClose={() => undefined}
       >
         <View style={styles.processingOverlay}>
-          <View style={styles.processingCard}>
+          <View style={[styles.processingCard, { maxWidth: modalMaxWidth }]}>
             <ActivityIndicator size="large" color={colors.original} />
             <Text style={styles.processingTitle}>
               {importPhase === 'preparing'
@@ -271,7 +273,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         onRequestClose={handleCancelImportMode}
       >
         <View style={styles.processingOverlay}>
-          <View style={styles.importModeCard}>
+          <View style={[styles.importModeCard, { maxWidth: modalMaxWidth }]}>
             <Text style={styles.processingTitle}>{t('settings.collectibleImportModeTitle')}</Text>
             <Text style={styles.processingHint}>{t('settings.collectibleImportModeHint')}</Text>
 
@@ -332,7 +334,16 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         <Text style={styles.title}>{t('settings.title')}</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          isWideLayout && {
+            maxWidth: readableContentMaxWidth,
+            alignSelf: 'center',
+            width: '100%',
+          },
+        ]}
+      >
         {Platform.OS === 'ios' ? (
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>{t('settings.mapProvider')}</Text>

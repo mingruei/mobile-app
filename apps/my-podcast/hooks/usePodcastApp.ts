@@ -3,12 +3,15 @@ import { AppState, Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   addLocalPlaybackListener,
+  armNextLocalFile,
+  clearArmedNextLocalFile,
   parseLocalStatus,
   pauseLocalFile,
   playLocalFile,
   loadLocalFile,
   readLocalStatus,
   resumeLocalFile,
+  scheduleArmedNextLocalFile,
   seekLocalFile,
   stopLocalFile,
 } from '../services/localPlayback';
@@ -19,7 +22,10 @@ import {
   libraryAfterHeard,
   libraryAfterUnheard,
   libraryWithoutHeardDownloads,
+  adjacentDownloadedEpisode,
   missingDownloadIds,
+  nextUnheardEpisode,
+  pruneShowDownloads,
   wantedEpisodeIds,
 } from '../utils/autoDownload';
 import {
@@ -49,14 +55,25 @@ import {
 import {
   applyWatchProgress,
   parseWatchProgress,
+  parseWatchSaved,
   parseWatchTransferProgress,
   watchEventMessage,
   watchFailure,
-  watchSavedId,
 } from '../utils/watchProgress';
+import {
+  beginTransferHistoryEntry,
+  finishRunningTransferHistory,
+  finishTransferHistoryEntry,
+  parseTransferHistory,
+  serializeTransferHistory,
+  TRANSFER_HISTORY_KEY,
+  type TransferHistoryEntry,
+} from '../utils/transferHistory';
 import { isWidgetPlayUrl, widgetPlaySelection } from '../utils/widgetPlay';
 import {
+  addSiriPlayListener,
   addWatchProgressListener,
+  consumePendingSiriPlay,
   prepareLocalPlayback,
   readLatestWatchProgress,
   deleteEpisodeOnWatch,
@@ -67,7 +84,8 @@ export type AppScreen =
   | { name: 'home' }
   | { name: 'add' }
   | { name: 'show'; showId: string }
-  | { name: 'player' };
+  | { name: 'player' }
+  | { name: 'history' };
 
 export type PlayerStatus = 'idle' | 'downloading' | 'playing' | 'paused' | 'error';
 
@@ -91,6 +109,8 @@ const INITIAL_PLAYER: PlayerView = {
 
 type PlayingEpisode = { showId: string; episodeId: string };
 
+const AUTOPLAY_NEXT_DELAY_MS = 3000;
+
 export function usePodcastApp() {
   const libraryRef = useRef<LibraryData>(EMPTY_LIBRARY);
   const writeChain = useRef(Promise.resolve());
@@ -98,6 +118,15 @@ export function usePodcastApp() {
   const playLock = useRef(false);
   const lastSaveAt = useRef(0);
   const playerRef = useRef<PlayerView>(INITIAL_PLAYER);
+  // Prevents startup races: watch/progress commits must not persist EMPTY_LIBRARY
+  // over a real library still loading from AsyncStorage.
+  const readyRef = useRef(false);
+  const autoplayToken = useRef(0);
+  const autoplayTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingAutoplay = useRef<{ showId: string; episodeId: string; token: number } | null>(null);
+  const playEpisodeRef = useRef<
+    (showId: string, episodeId: string, autoplay?: boolean) => Promise<void>
+  >(async () => undefined);
 
   const [ready, setReady] = useState(false);
   const [library, setLibrary] = useState<LibraryData>(EMPTY_LIBRARY);
@@ -113,6 +142,9 @@ export function usePodcastApp() {
   const [downloadingShows, setDownloadingShows] = useState<Record<string, boolean>>({});
   const [downloadProgressById, setDownloadProgressById] = useState<Record<string, DownloadProgress>>({});
   const [queueNote, setQueueNote] = useState<string | null>(null);
+  const [history, setHistory] = useState<TransferHistoryEntry[]>([]);
+  const historyRef = useRef<TransferHistoryEntry[]>([]);
+  const historyWrite = useRef(Promise.resolve());
   const watchLock = useRef(false);
   const downloadingIds = useRef(new Set<string>());
   const fillLock = useRef<Record<string, boolean>>({});
@@ -132,6 +164,106 @@ export function usePodcastApp() {
       return next;
     });
   }, []);
+
+  const cancelAutoplayNext = useCallback(() => {
+    autoplayToken.current += 1;
+    pendingAutoplay.current = null;
+    if (autoplayTimer.current) {
+      clearTimeout(autoplayTimer.current);
+      autoplayTimer.current = null;
+    }
+    clearArmedNextLocalFile();
+  }, []);
+
+  const armNativeNextEpisode = useCallback((showId: string, episodeId: string): boolean => {
+    const found = findEpisode(libraryRef.current, episodeId);
+    if (!found || found.show.id !== showId) return false;
+    const stored = libraryRef.current.filesByEpisode[episodeId];
+    if (!stored || !localFileSnapshot(stored.filename).exists) return false;
+    const progress = libraryRef.current.progressByEpisode[episodeId];
+    const uri = localFileUri(stored.filename);
+    // Best-effort: unlock file protection now so lock-screen advance can open it.
+    void prepareLocalPlayback(uri);
+    armNextLocalFile({
+      uri,
+      positionMillis: progress?.positionMillis ?? 0,
+      title: found.episode.title,
+      showTitle: found.show.title,
+      episodeId,
+      showId,
+    });
+    return true;
+  }, []);
+
+  /** Keep native next-up in sync so lock-screen finish can advance without JS timers. */
+  const syncArmedNextFromCurrent = useCallback(
+    (showId: string, episodeId: string) => {
+      const found = findEpisode(libraryRef.current, episodeId);
+      if (!found || found.show.id !== showId) {
+        clearArmedNextLocalFile();
+        return;
+      }
+      const next = adjacentDownloadedEpisode(
+        found.show,
+        episodeId,
+        libraryRef.current.progressByEpisode,
+        libraryRef.current.filesByEpisode,
+        'next',
+      );
+      if (!next || !armNativeNextEpisode(found.show.id, next.id)) {
+        clearArmedNextLocalFile();
+      }
+    },
+    [armNativeNextEpisode],
+  );
+
+  const beginAutoplayCountdown = useCallback(
+    (showId: string, episodeId: string, token: number) => {
+      const pending = pendingAutoplay.current;
+      if (!pending || pending.token !== token) return;
+      if (pending.showId !== showId || pending.episodeId !== episodeId) return;
+      if (!armNativeNextEpisode(showId, episodeId)) {
+        updatePlayer({
+          showId,
+          episodeId,
+          status: 'downloading',
+          message: '這一集聽完了。下一集下載完後約 3 秒會自動播放。',
+        });
+        return;
+      }
+      pendingAutoplay.current = null;
+      updatePlayer({
+        showId,
+        episodeId,
+        status: 'paused',
+        message: '下一集已就緒，3 秒後自動播放。',
+      });
+      // Native timer works while locked; JS setTimeout often does not.
+      scheduleArmedNextLocalFile(AUTOPLAY_NEXT_DELAY_MS / 1000);
+    },
+    [armNativeNextEpisode, updatePlayer],
+  );
+
+  const armAutoplayNext = useCallback(
+    (showId: string, episodeId: string) => {
+      cancelAutoplayNext();
+      const token = autoplayToken.current;
+      pendingAutoplay.current = { showId, episodeId, token };
+      const stored = libraryRef.current.filesByEpisode[episodeId];
+      const readyFile = stored ? localFileSnapshot(stored.filename).exists : false;
+      if (readyFile) {
+        beginAutoplayCountdown(showId, episodeId, token);
+        return;
+      }
+      updatePlayer({
+        showId,
+        episodeId,
+        status: 'downloading',
+        message: '這一集聽完了。下一集下載完後約 3 秒會自動播放。',
+      });
+    },
+    [beginAutoplayCountdown, cancelAutoplayNext, updatePlayer],
+  );
 
   const clearDownloadProgress = useCallback((episodeId: string) => {
     delete lastProgressPublishAt.current[episodeId];
@@ -186,7 +318,10 @@ export function usePodcastApp() {
   );
 
   const commit = useCallback((recipe: (current: LibraryData) => LibraryData) => {
-    const next = recipe(libraryRef.current);
+    if (!readyRef.current) return;
+    const previous = libraryRef.current;
+    const next = recipe(previous);
+    if (next === previous) return;
     libraryRef.current = next;
     setLibrary(next);
     const payload = serializeLibrary(next);
@@ -195,6 +330,72 @@ export function usePodcastApp() {
       .catch(() => undefined);
   }, []);
 
+  const commitHistory = useCallback((recipe: (current: TransferHistoryEntry[]) => TransferHistoryEntry[]) => {
+    const next = recipe(historyRef.current);
+    historyRef.current = next;
+    setHistory(next);
+    const payload = serializeTransferHistory(next);
+    historyWrite.current = historyWrite.current
+      .then(() => AsyncStorage.setItem(TRANSFER_HISTORY_KEY, payload))
+      .catch(() => undefined);
+  }, []);
+
+  const startHistory = useCallback(
+    (input: {
+      kind: TransferHistoryEntry['kind'];
+      episodeId: string;
+      episodeTitle: string;
+      showTitle: string;
+    }) => {
+      const startedAt = new Date().toISOString();
+      let id = '';
+      commitHistory((latest) => {
+        const result = beginTransferHistoryEntry(latest, { ...input, startedAt });
+        id = result.id;
+        return result.entries;
+      });
+      return id;
+    },
+    [commitHistory],
+  );
+
+  const endHistory = useCallback(
+    (
+      id: string,
+      input: {
+        status: 'ok' | 'failed';
+        bytes?: number | null;
+        note?: string | null;
+      },
+    ) => {
+      if (!id) return;
+      const endedAt = new Date().toISOString();
+      commitHistory((latest) =>
+        finishTransferHistoryEntry(latest, id, {
+          endedAt,
+          status: input.status,
+          bytes: input.bytes,
+          note: input.note,
+        }),
+      );
+    },
+    [commitHistory],
+  );
+
+  const endRunningHistory = useCallback(
+    (input: {
+      kind: TransferHistoryEntry['kind'];
+      episodeId: string;
+      status: 'ok' | 'failed';
+      bytes?: number | null;
+      note?: string | null;
+    }) => {
+      const endedAt = new Date().toISOString();
+      commitHistory((latest) => finishRunningTransferHistory(latest, { ...input, endedAt }));
+    },
+    [commitHistory],
+  );
+
   const remember = useCallback(
     (positionMillis: number, durationMillis: number | null, completed: boolean) => {
       const current = playingRef.current;
@@ -202,7 +403,6 @@ export function usePodcastApp() {
       commit((latest) => {
         const previous = latest.progressByEpisode[current.episodeId];
         const duration = durationMillis ?? previous?.durationMillis ?? null;
-        const nearEnd = duration != null && duration > 0 && positionMillis >= duration - 1500;
         return {
           ...latest,
           progressByEpisode: {
@@ -211,7 +411,9 @@ export function usePodcastApp() {
               positionMillis,
               durationMillis: duration,
               updatedAt: new Date().toISOString(),
-              completed: completed || (previous?.completed === true && nearEnd),
+              // Once marked heard, keep it until the user explicitly marks unheard.
+              // Clearing completed here used to let auto-download fetch the episode again.
+              completed: completed || previous?.completed === true,
             },
           },
         };
@@ -269,9 +471,12 @@ export function usePodcastApp() {
         durationMillis: status.durationMillis,
       });
       lastSaveAt.current = Date.now();
+      // Always arm next while an episode is loaded so lock-screen finish can advance
+      // even if the user pressed play from the Now Playing controls after a paused load.
+      syncArmedNextFromCurrent(showId, episodeId);
       return true;
     },
-    [rememberFilename, updatePlayer],
+    [rememberFilename, syncArmedNextFromCurrent, updatePlayer],
   );
 
   const forgetFile = useCallback(
@@ -287,26 +492,44 @@ export function usePodcastApp() {
     [commit],
   );
 
-  const queueDownloadedEpisodeOnWatch = useCallback((episodeId: string) => {
-    const found = findEpisode(libraryRef.current, episodeId);
-    const stored = libraryRef.current.filesByEpisode[episodeId];
-    const uri = stored ? localFileUri(stored.filename) : null;
-    if (!found || !uri) return;
-    const positionMillis = libraryRef.current.progressByEpisode[episodeId]?.positionMillis ?? 0;
-    void sendEpisodeToWatch({
-      uri,
-      episodeId: found.episode.id,
-      title: found.episode.title,
-      showTitle: found.show.title,
-      positionMillis,
-      startPlayback: false,
-      publishedAt: found.episode.publishedAt,
-      episodeOrder: found.show.episodeOrder,
-    }).catch(() => undefined);
-  }, []);
+  const queueDownloadedEpisodeOnWatch = useCallback(
+    (episodeId: string) => {
+      const found = findEpisode(libraryRef.current, episodeId);
+      const stored = libraryRef.current.filesByEpisode[episodeId];
+      const uri = stored ? localFileUri(stored.filename) : null;
+      if (!found || !uri) return;
+      const positionMillis = libraryRef.current.progressByEpisode[episodeId]?.positionMillis ?? 0;
+      startHistory({
+        kind: 'watch-transfer',
+        episodeId: found.episode.id,
+        episodeTitle: found.episode.title,
+        showTitle: found.show.title,
+      });
+      void sendEpisodeToWatch({
+        uri,
+        episodeId: found.episode.id,
+        title: found.episode.title,
+        showTitle: found.show.title,
+        positionMillis,
+        startPlayback: false,
+        publishedAt: found.episode.publishedAt,
+        episodeOrder: found.show.episodeOrder,
+        enclosureUrl: found.episode.enclosureUrl,
+      }).catch(() => {
+        endRunningHistory({
+          kind: 'watch-transfer',
+          episodeId: found.episode.id,
+          status: 'failed',
+          note: '手機端傳送失敗',
+        });
+      });
+    },
+    [endRunningHistory, startHistory],
+  );
 
   const playEpisode = useCallback(
     async (showId: string, episodeId: string, autoplay = false) => {
+      cancelAutoplayNext();
       if (playLock.current) return;
       if (!autoplay && playingRef.current?.episodeId === episodeId) {
         const currentStatus = readLocalStatus();
@@ -416,6 +639,12 @@ export function usePodcastApp() {
           }
         }
         downloadingIds.current.add(episodeId);
+        const downloadHistoryId = startHistory({
+          kind: 'download',
+          episodeId,
+          episodeTitle: source.title,
+          showTitle: found.show.title,
+        });
         try {
           const saved = await downloadEpisodeFile({
             url: source.enclosureUrl,
@@ -427,6 +656,7 @@ export function usePodcastApp() {
           });
           if (libraryRef.current.progressByEpisode[episodeId]?.completed === true) {
             deleteEpisodeFile(saved.filename);
+            endHistory(downloadHistoryId, { status: 'ok', bytes: saved.bytes, note: '已聽過，檔案已刪' });
             updatePlayer({ status: 'paused', message: '已標成已聽過。' });
             return;
           }
@@ -441,6 +671,7 @@ export function usePodcastApp() {
               },
             },
           }));
+          endHistory(downloadHistoryId, { status: 'ok', bytes: saved.bytes });
           queueDownloadedEpisodeOnWatch(episodeId);
           try {
             await presentFile(saved.uri, plan.positionMillis, showId, episodeId, autoplay);
@@ -452,6 +683,7 @@ export function usePodcastApp() {
             });
           }
         } catch {
+          endHistory(downloadHistoryId, { status: 'failed', note: '下載未完成' });
           updatePlayer({
             status: 'error',
             message: '下載沒有完成。請連上網路後再按一次播放。',
@@ -465,16 +697,20 @@ export function usePodcastApp() {
       }
     },
     [
+      cancelAutoplayNext,
       clearDownloadProgress,
       commit,
+      endHistory,
       forgetFile,
       presentFile,
       queueDownloadedEpisodeOnWatch,
       reportDownloadProgress,
+      startHistory,
       unloadSound,
       updatePlayer,
     ],
   );
+  playEpisodeRef.current = playEpisode;
 
   const playFromWidget = useCallback(async () => {
     const live = readLocalStatus();
@@ -524,25 +760,48 @@ export function usePodcastApp() {
   const widgetReadyRef = useRef(ready);
   widgetReadyRef.current = ready;
   const pendingWidgetUrl = useRef<string | null>(null);
+  const pendingSiriPlay = useRef(false);
   const lastWidgetPlayAt = useRef(0);
 
-  const handleWidgetUrl = useCallback((url: string | null) => {
-    if (!isWidgetPlayUrl(url)) return;
+  const requestQuickPlay = useCallback((source: 'widget' | 'siri') => {
     if (!widgetReadyRef.current) {
-      pendingWidgetUrl.current = url;
+      if (source === 'siri') pendingSiriPlay.current = true;
       return;
     }
     const now = Date.now();
     if (now - lastWidgetPlayAt.current < 2000) return;
     lastWidgetPlayAt.current = now;
     pendingWidgetUrl.current = null;
+    pendingSiriPlay.current = false;
     void playFromWidgetRef.current();
   }, []);
 
+  const handleWidgetUrl = useCallback(
+    (url: string | null) => {
+      if (!isWidgetPlayUrl(url)) return;
+      if (!widgetReadyRef.current) {
+        pendingWidgetUrl.current = url;
+        return;
+      }
+      requestQuickPlay('widget');
+    },
+    [requestQuickPlay],
+  );
+
+  const handleSiriPlay = useCallback(() => {
+    consumePendingSiriPlay();
+    requestQuickPlay('siri');
+  }, [requestQuickPlay]);
+
   useEffect(() => {
-    if (!ready || !pendingWidgetUrl.current) return;
-    handleWidgetUrl(pendingWidgetUrl.current);
-  }, [ready, handleWidgetUrl]);
+    if (!ready) return;
+    if (pendingWidgetUrl.current) {
+      handleWidgetUrl(pendingWidgetUrl.current);
+    }
+    if (pendingSiriPlay.current || consumePendingSiriPlay()) {
+      requestQuickPlay('siri');
+    }
+  }, [ready, handleWidgetUrl, requestQuickPlay]);
 
   useEffect(() => {
     const subscription = Linking.addEventListener('url', (event) => {
@@ -555,8 +814,26 @@ export function usePodcastApp() {
   }, [handleWidgetUrl]);
 
   useEffect(() => {
+    const subscription = addSiriPlayListener(() => {
+      handleSiriPlay();
+    });
+    return () => subscription.remove();
+  }, [handleSiriPlay]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      if (consumePendingSiriPlay()) requestQuickPlay('siri');
+    });
+    return () => subscription.remove();
+  }, [requestQuickPlay]);
+
+  useEffect(() => {
     void (async () => {
-      const raw = await AsyncStorage.getItem(LIBRARY_KEY);
+      const [raw, historyRaw] = await Promise.all([
+        AsyncStorage.getItem(LIBRARY_KEY),
+        AsyncStorage.getItem(TRANSFER_HISTORY_KEY),
+      ]);
       const parsed = parseLibrary(raw);
       const cleaned = libraryWithoutHeardDownloads(parsed);
       for (const filename of heardDownloadedFilenames(parsed)) deleteEpisodeFile(filename);
@@ -568,6 +845,12 @@ export function usePodcastApp() {
           .then(() => AsyncStorage.setItem(LIBRARY_KEY, payload))
           .catch(() => undefined);
       }
+      const loadedHistory = parseTransferHistory(historyRaw);
+      historyRef.current = loadedHistory;
+      setHistory(loadedHistory);
+      // Mark ready before setState so any commit in the same tick is allowed,
+      // and only after libraryRef holds the loaded library.
+      readyRef.current = true;
       setReady(true);
       for (const show of cleaned.shows) {
         await fillRef.current(show.id);
@@ -577,6 +860,7 @@ export function usePodcastApp() {
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
+      // Lock screen is not "leaving": keep armed native next-up so finish can advance.
       if (state === 'active') return;
       const status = readLocalStatus();
       if (!status || status.durationMillis <= 0) return;
@@ -584,15 +868,63 @@ export function usePodcastApp() {
     });
     return () => {
       subscription.remove();
+      cancelAutoplayNext();
       unloadSound();
     };
-  }, [remember, unloadSound]);
+  }, [cancelAutoplayNext, remember, unloadSound]);
 
   useEffect(() => {
     const subscription = addLocalPlaybackListener((payload) => {
       const status = parseLocalStatus(payload);
+      if (!status) return;
+
+      if (status.autoAdvanced && status.showId && status.episodeId) {
+        playingRef.current = { showId: status.showId, episodeId: status.episodeId };
+        updatePlayer({
+          showId: status.showId,
+          episodeId: status.episodeId,
+          status: 'playing',
+          positionMillis: status.positionMillis,
+          durationMillis: status.durationMillis,
+          message: '已自動播放下一集',
+        });
+        lastSaveAt.current = Date.now();
+        syncArmedNextFromCurrent(status.showId, status.episodeId);
+        return;
+      }
+      if (status.autoAdvanceFailed) {
+        updatePlayer({ message: '下一集無法自動播放，請打開 App 再試。' });
+        return;
+      }
+
       const current = playingRef.current;
-      if (!status || !current) return;
+      if (!current) return;
+      if (status.remoteCommand === 'next' || status.remoteCommand === 'previous') {
+        remember(status.positionMillis, status.durationMillis, false);
+        const found = findEpisode(libraryRef.current, current.episodeId);
+        if (!found || found.show.id !== current.showId) {
+          updatePlayer({ message: '找不到目前這一集，無法切換。' });
+          return;
+        }
+        const target = adjacentDownloadedEpisode(
+          found.show,
+          current.episodeId,
+          libraryRef.current.progressByEpisode,
+          libraryRef.current.filesByEpisode,
+          status.remoteCommand,
+        );
+        if (!target) {
+          updatePlayer({
+            message:
+              status.remoteCommand === 'next'
+                ? '沒有下一集已下載的音檔。'
+                : '沒有上一集已下載的音檔。',
+          });
+          return;
+        }
+        void playEpisodeRef.current(found.show.id, target.id, true);
+        return;
+      }
       if (status.finished && status.durationMillis >= 30_000) {
         updatePlayer({
           status: 'paused',
@@ -623,13 +955,31 @@ export function usePodcastApp() {
       }
     });
     return () => subscription.remove();
-  }, [remember, updatePlayer]);
+  }, [remember, syncArmedNextFromCurrent, updatePlayer]);
 
   useEffect(() => {
+    if (!ready) return;
     const accept = (payload: unknown) => {
-      const savedId = watchSavedId(payload);
-      if (savedId) {
-        clearDownloadProgress(savedId);
+      const saved = parseWatchSaved(payload);
+      if (saved) {
+        clearDownloadProgress(saved.episodeId);
+        if (!saved.accepted) {
+          endRunningHistory({
+            kind: 'watch-transfer',
+            episodeId: saved.episodeId,
+            status: 'failed',
+            bytes: saved.bytes ?? 0,
+            note: '手表回報大小為 0',
+          });
+          updatePlayer({ message: '手表收到的音檔大小不對，這一集沒有存進去。' });
+          return;
+        }
+        endRunningHistory({
+          kind: 'watch-transfer',
+          episodeId: saved.episodeId,
+          status: 'ok',
+          bytes: saved.bytes,
+        });
         updatePlayer({ message: '手表已收下這一集。打開手表上的「奧笛流」就能看到。' });
         return;
       }
@@ -650,6 +1000,14 @@ export function usePodcastApp() {
       const failure = watchFailure(payload);
       if (failure) {
         if (failure.episodeId) clearDownloadProgress(failure.episodeId);
+        if (failure.episodeId) {
+          endRunningHistory({
+            kind: 'watch-transfer',
+            episodeId: failure.episodeId,
+            status: 'failed',
+            note: watchEventMessage(payload) ?? failure.code,
+          });
+        }
         if (
           failure.code === 'watch-size' &&
           failure.episodeId &&
@@ -689,7 +1047,7 @@ export function usePodcastApp() {
     const subscription = addWatchProgressListener(accept);
     accept(readLatestWatchProgress());
     return () => subscription.remove();
-  }, [clearDownloadProgress, commit, queueDownloadedEpisodeOnWatch, updatePlayer]);
+  }, [clearDownloadProgress, commit, endRunningHistory, queueDownloadedEpisodeOnWatch, ready, updatePlayer]);
 
   const search = useCallback(async (term: string) => {
     const query = term.trim();
@@ -726,6 +1084,13 @@ export function usePodcastApp() {
       if (libraryRef.current.progressByEpisode[episode.id]?.completed === true) return 'skipped';
       if (libraryRef.current.filesByEpisode[episode.id]) return 'skipped';
       const filename = episodeFilename(episode.id, extensionForEpisode(episode.enclosureType, episode.enclosureUrl));
+      const show = findEpisode(libraryRef.current, episode.id)?.show;
+      const downloadHistoryId = startHistory({
+        kind: 'download',
+        episodeId: episode.id,
+        episodeTitle: episode.title,
+        showTitle: show?.title ?? '',
+      });
       try {
         const saved = await downloadEpisodeFile({
           url: episode.enclosureUrl,
@@ -744,13 +1109,13 @@ export function usePodcastApp() {
             return latest;
           }
           if (latest.filesByEpisode[episode.id]) return latest;
-          const show = latest.shows.find((item) => item.episodes.some((itemEpisode) => itemEpisode.id === episode.id));
+          const owner = latest.shows.find((item) => item.episodes.some((itemEpisode) => itemEpisode.id === episode.id));
           if (
-            show &&
+            owner &&
             !wantedEpisodeIds(
-              show.episodes,
-              show.episodeOrder,
-              show.autoDownloadCount,
+              owner.episodes,
+              owner.episodeOrder,
+              owner.autoDownloadCount,
               latest.progressByEpisode,
             ).includes(episode.id)
           ) {
@@ -771,17 +1136,39 @@ export function usePodcastApp() {
         });
         if (discard) {
           deleteEpisodeFile(saved.filename);
+          endHistory(downloadHistoryId, {
+            status: 'ok',
+            bytes: saved.bytes,
+            note: '已略過（已聽過或不在自動下載範圍）',
+          });
           return 'skipped';
         }
+        endHistory(downloadHistoryId, { status: 'ok', bytes: saved.bytes });
         queueDownloadedEpisodeOnWatch(episode.id);
+        const playing = playingRef.current;
+        if (playing) syncArmedNextFromCurrent(playing.showId, playing.episodeId);
+        const pending = pendingAutoplay.current;
+        if (pending && pending.episodeId === episode.id) {
+          beginAutoplayCountdown(pending.showId, pending.episodeId, pending.token);
+        }
         return 'saved';
       } catch {
+        endHistory(downloadHistoryId, { status: 'failed', note: '下載未完成' });
         return 'failed';
       } finally {
         clearDownloadProgress(episode.id);
       }
     },
-    [clearDownloadProgress, commit, queueDownloadedEpisodeOnWatch, reportDownloadProgress],
+    [
+      beginAutoplayCountdown,
+      clearDownloadProgress,
+      commit,
+      endHistory,
+      queueDownloadedEpisodeOnWatch,
+      reportDownloadProgress,
+      startHistory,
+      syncArmedNextFromCurrent,
+    ],
   );
 
   const fillAutoDownloads = useCallback(
@@ -856,19 +1243,29 @@ export function usePodcastApp() {
       if (!found) return;
       const progress = libraryRef.current.progressByEpisode[episodeId];
       const already = progress?.completed === true && !libraryRef.current.filesByEpisode[episodeId];
+      if (reason !== 'finish') cancelAutoplayNext();
       if (!already && playingRef.current?.episodeId === episodeId) {
-        playingRef.current = null;
-        await unloadSound();
-        updatePlayer({
-          status: 'paused',
-          positionMillis: 0,
-          message:
-            reason === 'finish'
-              ? '這一集聽完了。音檔已刪掉，正在下載下一集。'
-              : reason === 'watch'
+        if (reason === 'finish') {
+          // Do not stop the native player: it may already be counting down to the next file
+          // (including while the screen is locked).
+          playingRef.current = null;
+          updatePlayer({
+            status: 'paused',
+            positionMillis: 0,
+            message: '這一集聽完了。音檔已刪掉，正在準備下一集。',
+          });
+        } else {
+          playingRef.current = null;
+          await unloadSound();
+          updatePlayer({
+            status: 'paused',
+            positionMillis: 0,
+            message:
+              reason === 'watch'
                 ? '手表聽完了。音檔已刪掉，正在下載下一集。'
                 : '已標成已聽過。音檔已刪掉。',
-        });
+          });
+        }
       }
       if (!already) {
         const filename = libraryRef.current.filesByEpisode[episodeId]?.filename;
@@ -877,8 +1274,25 @@ export function usePodcastApp() {
         if (reason !== 'watch') deleteEpisodeOnWatch(episodeId);
       }
       void fillAutoDownloads(found.show.id);
+      if (reason === 'finish') {
+        const show = libraryRef.current.shows.find((item) => item.id === found.show.id) ?? found.show;
+        const next = nextUnheardEpisode(show, libraryRef.current.progressByEpisode);
+        if (!next) {
+          cancelAutoplayNext();
+          return;
+        }
+        // Native finish already schedules the episode armed during playback.
+        // Only wait on download when that next file is still missing.
+        const stored = libraryRef.current.filesByEpisode[next.id];
+        const ready = stored ? localFileSnapshot(stored.filename).exists : false;
+        if (ready) {
+          pendingAutoplay.current = null;
+        } else {
+          armAutoplayNext(show.id, next.id);
+        }
+      }
     },
-    [commit, fillAutoDownloads, unloadSound, updatePlayer],
+    [armAutoplayNext, cancelAutoplayNext, commit, fillAutoDownloads, unloadSound, updatePlayer],
   );
 
   const markUnheard = useCallback(
@@ -905,12 +1319,20 @@ export function usePodcastApp() {
 
   const setAutoDownloadCount = useCallback(
     (showId: string, count: number) => {
-      commit((latest) => ({
-        ...latest,
-        shows: latest.shows.map((show) =>
-          show.id === showId ? { ...show, autoDownloadCount: Math.max(0, Math.min(20, Math.floor(count))) } : show,
-        ),
-      }));
+      commit((latest) => {
+        const withCount: LibraryData = {
+          ...latest,
+          shows: latest.shows.map((show) =>
+            show.id === showId
+              ? { ...show, autoDownloadCount: Math.max(0, Math.min(20, Math.floor(count))) }
+              : show,
+          ),
+        };
+        const pruned = pruneShowDownloads(withCount, showId);
+        for (const filename of pruned.filenames) deleteEpisodeFile(filename);
+        for (const episodeId of pruned.episodeIds) deleteEpisodeOnWatch(episodeId);
+        return pruned.library;
+      });
       setQueueNote(null);
       void fillAutoDownloads(showId);
     },
@@ -1023,6 +1445,7 @@ export function usePodcastApp() {
             positionMillis: started.positionMillis,
             durationMillis: started.durationMillis,
           });
+          syncArmedNextFromCurrent(current.showId, current.episodeId);
         }
         return;
       } catch {
@@ -1030,7 +1453,7 @@ export function usePodcastApp() {
       }
     }
     if (current) await playEpisode(current.showId, current.episodeId, true);
-  }, [playEpisode, remember, updatePlayer]);
+  }, [playEpisode, remember, syncArmedNextFromCurrent, updatePlayer]);
 
   const seekBy = useCallback(
     (deltaMillis: number) => {
@@ -1071,6 +1494,12 @@ export function usePodcastApp() {
 
     watchLock.current = true;
     setWatchSending(true);
+    startHistory({
+      kind: 'watch-transfer',
+      episodeId: found.episode.id,
+      episodeTitle: found.episode.title,
+      showTitle: found.show.title,
+    });
     try {
       const status = readLocalStatus();
       if (status?.playing) {
@@ -1086,16 +1515,23 @@ export function usePodcastApp() {
         startPlayback: true,
         publishedAt: found.episode.publishedAt,
         episodeOrder: found.show.episodeOrder,
+        enclosureUrl: found.episode.enclosureUrl,
       });
-      updatePlayer({ message: '正在傳到手表…' });
+      updatePlayer({ message: '手表正在下載這一集…' });
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : '沒有傳到手表。';
+      endRunningHistory({
+        kind: 'watch-transfer',
+        episodeId: found.episode.id,
+        status: 'failed',
+        note: message,
+      });
       updatePlayer({ message });
     } finally {
       watchLock.current = false;
       setWatchSending(false);
     }
-  }, [remember, updatePlayer]);
+  }, [endRunningHistory, remember, startHistory, updatePlayer]);
 
   return {
     ready,
@@ -1123,6 +1559,7 @@ export function usePodcastApp() {
     downloadingShows,
     downloadProgressById,
     queueNote,
+    history,
     markHeard,
     markUnheard,
     setEpisodeOrder,

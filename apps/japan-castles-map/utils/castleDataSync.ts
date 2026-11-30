@@ -10,8 +10,8 @@ import {
   saveCachedCastleDataBundle,
 } from './castleDataCache';
 
-const MANIFEST_TIMEOUT_MS = 3_000;
-const DOWNLOAD_TIMEOUT_MS = 12_000;
+const MANIFEST_TIMEOUT_MS = 8_000;
+const DOWNLOAD_TIMEOUT_MS = 20_000;
 
 export const BUNDLED_CASTLE_DATA_VERSION = bundledManifest.version;
 
@@ -80,8 +80,12 @@ export async function fetchWithTimeout(url: string, timeoutMs: number): Promise<
   try {
     return await fetch(url, {
       signal: controller.signal,
+      // Avoid iOS/CF stale responses for same-path Storage uploads (max-age=3600).
+      cache: 'no-store',
       headers: {
         Accept: 'application/json',
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
       },
     });
   } finally {
@@ -89,8 +93,14 @@ export async function fetchWithTimeout(url: string, timeoutMs: number): Promise<
   }
 }
 
-function buildRemoteFileUrl(baseUrl: string, path: string): string {
-  return `${baseUrl}/${path.replace(/^\//, '')}`;
+function buildRemoteFileUrl(baseUrl: string, path: string, cacheBust?: string | number): string {
+  const url = `${baseUrl}/${path.replace(/^\//, '')}`;
+  if (cacheBust == null || cacheBust === '') {
+    return url;
+  }
+
+  const separator = url.includes('?') ? '&' : '?';
+  return `${url}${separator}v=${encodeURIComponent(String(cacheBust))}`;
 }
 
 async function fetchJsonWithTimeout<T>(
@@ -119,14 +129,17 @@ export async function syncRemoteCastleDataBundle(
     return null;
   }
 
-  const manifestUrl = buildRemoteFileUrl(baseUrl, 'data-manifest.json');
+  // Bust CDN/HTTP caches that key only on the object path.
+  const cacheBust = `${localVersion}-${Date.now()}`;
+  const manifestUrl = buildRemoteFileUrl(baseUrl, 'data-manifest.json', cacheBust);
   const manifest = await fetchJsonWithTimeout(manifestUrl, MANIFEST_TIMEOUT_MS, isManifest);
   if (!manifest || manifest.version <= localVersion) {
     return null;
   }
 
-  const castlesUrl = buildRemoteFileUrl(baseUrl, manifest.files.castles.path);
-  const contentUrl = buildRemoteFileUrl(baseUrl, manifest.files.content.path);
+  const fileCacheBust = `${manifest.version}-${manifest.updatedAt}`;
+  const castlesUrl = buildRemoteFileUrl(baseUrl, manifest.files.castles.path, fileCacheBust);
+  const contentUrl = buildRemoteFileUrl(baseUrl, manifest.files.content.path, fileCacheBust);
   const contentLocale = manifest.files.content.locale ?? 'zh-Hant';
 
   const [castles, content] = await Promise.all([
@@ -151,7 +164,7 @@ export async function syncRemoteCastleDataBundle(
   try {
     await saveCachedCastleDataBundle(bundle, manifest);
   } catch {
-    return null;
+    // Still apply the in-memory bundle so users get the update even if disk cache fails.
   }
 
   return bundle;

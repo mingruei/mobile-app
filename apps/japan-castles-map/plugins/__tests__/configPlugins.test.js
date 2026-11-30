@@ -41,6 +41,7 @@ const withAndroidReleaseSigning = require('../withAndroidReleaseSigning');
 const withFmtXcode26Fix = require('../withFmtXcode26Fix');
 const withIosUsageDescriptions = require('../withIosUsageDescriptions');
 const withHermesDsym = require('../withHermesDsym');
+const { patchAppDelegate: patchSceneLifecycleAppDelegate } = require('../withIosSceneLifecycle');
 
 describe('permissionMessages', () => {
   it('defines non-empty permission copy for all native prompts', () => {
@@ -314,7 +315,7 @@ ${marked}`,
 });
 
 describe('withFmtXcode26Fix', () => {
-  it('inserts fmt workaround into Podfile post_install', () => {
+  it('inserts fmt workaround and deployment target bump into Podfile post_install', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fmt-fix-'));
     const podfilePath = path.join(tempDir, 'Podfile');
     fs.writeFileSync(
@@ -335,5 +336,34 @@ describe('withFmtXcode26Fix', () => {
     const updated = fs.readFileSync(podfilePath, 'utf8');
     expect(updated).toContain('Xcode 26 workaround');
     expect(updated).toContain('FMT_USE_CONSTEVAL 0');
+    expect(updated).toContain('IPHONEOS_DEPLOYMENT_TARGET');
+    expect(updated).toContain("current.to_f < 15.0");
+  });
+});
+
+describe('withIosSceneLifecycle', () => {
+  const sdk54WindowBlock = `#if os(iOS) || os(tvOS)
+    window = UIWindow(frame: UIScreen.main.bounds)
+    factory.startReactNative(
+      withModuleName: "main",
+      in: window,
+      launchOptions: launchOptions)
+#endif
+`;
+
+  it('moves React Native startup into SceneDelegate for SDK 54 AppDelegate', () => {
+    const patched = patchSceneLifecycleAppDelegate(sdk54WindowBlock);
+
+    expect(patched).toContain('@objc(SceneDelegate)');
+    expect(patched).toContain('class SceneDelegate');
+    expect(patched).toContain('UIWindow(windowScene: windowScene)');
+    expect(patched).toContain('autoSetupStart(window)');
+    expect(patched).not.toContain('UIWindow(frame: UIScreen.main.bounds)');
+  });
+
+  it('is idempotent when the scene marker is already present', () => {
+    const once = patchSceneLifecycleAppDelegate(sdk54WindowBlock);
+    const twice = patchSceneLifecycleAppDelegate(once);
+    expect(twice).toBe(once);
   });
 });

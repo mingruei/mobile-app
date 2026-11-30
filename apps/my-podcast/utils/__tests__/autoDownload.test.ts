@@ -5,7 +5,10 @@ import {
   libraryAfterHeard,
   libraryAfterUnheard,
   libraryWithoutHeardDownloads,
+  adjacentDownloadedEpisode,
   missingDownloadIds,
+  nextUnheardEpisode,
+  pruneShowDownloads,
   sortedEpisodes,
   wantedEpisodeIds,
 } from '../autoDownload';
@@ -85,6 +88,57 @@ describe('auto download queue', () => {
     expect(sortedEpisodes(dateless, 'oldest').map((item) => item.id)).toEqual(['b', 'a']);
   });
 
+  it('picks the next unheard episode in listen order', () => {
+    const podcast = show(episodes, 'oldest', 3);
+    expect(nextUnheardEpisode(podcast, {})).toEqual(expect.objectContaining({ id: 'old' }));
+    expect(nextUnheardEpisode(podcast, { old: heard })).toEqual(
+      expect.objectContaining({ id: 'mid' }),
+    );
+    expect(
+      nextUnheardEpisode(podcast, {
+        old: heard,
+        mid: heard,
+        same: heard,
+        new: heard,
+        undated: heard,
+        'bad-date': heard,
+      }),
+    ).toBeNull();
+  });
+
+  it('steps to adjacent downloaded unheard episodes for remote track buttons', () => {
+    const podcast = show(
+      [
+        episode('a', '2026-01-01T00:00:00.000Z'),
+        episode('b', '2026-02-01T00:00:00.000Z'),
+        episode('c', '2026-03-01T00:00:00.000Z'),
+        episode('d', '2026-04-01T00:00:00.000Z'),
+      ],
+      'oldest',
+      4,
+    );
+    const file = (id: string) => ({
+      filename: `${id}.mp3`,
+      bytes: 10,
+      downloadedAt: '2026-10-01T00:00:00.000Z',
+    });
+    const files = { a: file('a'), b: file('b'), d: file('d') };
+    expect(adjacentDownloadedEpisode(podcast, 'a', {}, files, 'next')).toEqual(
+      expect.objectContaining({ id: 'b' }),
+    );
+    expect(adjacentDownloadedEpisode(podcast, 'b', {}, files, 'next')).toEqual(
+      expect.objectContaining({ id: 'd' }),
+    );
+    expect(adjacentDownloadedEpisode(podcast, 'd', {}, files, 'next')).toBeNull();
+    expect(adjacentDownloadedEpisode(podcast, 'b', {}, files, 'previous')).toEqual(
+      expect.objectContaining({ id: 'a' }),
+    );
+    expect(adjacentDownloadedEpisode(podcast, 'a', {}, files, 'previous')).toBeNull();
+    expect(
+      adjacentDownloadedEpisode(podcast, 'a', { b: heard }, files, 'next'),
+    ).toEqual(expect.objectContaining({ id: 'd' }));
+  });
+
   it('keeps the first n unheard episodes and skips ones already on disk', () => {
     const podcast = show(episodes, 'oldest', 3);
     const progress = { mid: heard };
@@ -151,5 +205,38 @@ describe('auto download queue', () => {
     expect(libraryWithoutHeardDownloads(library).filesByEpisode.a).toBeUndefined();
     expect(libraryWithoutHeardDownloads(library).filesByEpisode.b?.filename).toBe('ep_000000000000000b.mp3');
     expect(libraryWithoutHeardDownloads(EMPTY_LIBRARY)).toBe(EMPTY_LIBRARY);
+  });
+
+  it('prunes excess downloads when auto-download count shrinks without removing shows', () => {
+    const podcast = show(
+      [
+        episode('a', '2026-01-01T00:00:00.000Z'),
+        episode('b', '2026-02-01T00:00:00.000Z'),
+        episode('c', '2026-03-01T00:00:00.000Z'),
+        episode('d', '2026-04-01T00:00:00.000Z'),
+      ],
+      'oldest',
+      4,
+    );
+    const library: LibraryData = {
+      ...EMPTY_LIBRARY,
+      shows: [podcast],
+      filesByEpisode: {
+        a: { filename: 'ep_000000000000000a.mp3', bytes: 10, downloadedAt: '2026-10-01T00:00:00.000Z' },
+        b: { filename: 'ep_000000000000000b.mp3', bytes: 10, downloadedAt: '2026-10-01T00:00:00.000Z' },
+        c: { filename: 'ep_000000000000000c.mp3', bytes: 10, downloadedAt: '2026-10-01T00:00:00.000Z' },
+        d: { filename: 'ep_000000000000000d.mp3', bytes: 10, downloadedAt: '2026-10-01T00:00:00.000Z' },
+      },
+    };
+    const shrunk: LibraryData = {
+      ...library,
+      shows: [{ ...podcast, autoDownloadCount: 2 }],
+    };
+    const pruned = pruneShowDownloads(shrunk, podcast.id);
+    expect(pruned.library.shows).toHaveLength(1);
+    expect(pruned.library.shows[0]?.autoDownloadCount).toBe(2);
+    expect(Object.keys(pruned.library.filesByEpisode).sort()).toEqual(['a', 'b']);
+    expect(pruned.episodeIds.sort()).toEqual(['c', 'd']);
+    expect(pruned.filenames).toHaveLength(2);
   });
 });

@@ -129,34 +129,34 @@ const styles = StyleSheet.create({
   },
   back: {
     color: colors.accent,
-    fontSize: 20,
-    fontWeight: '800',
+    fontSize: fonts.body,
+    fontWeight: '700',
   },
   show: {
     color: colors.muted,
-    fontSize: fonts.body,
+    fontSize: fonts.meta,
   },
   episode: {
     color: colors.ink,
-    fontSize: 30,
-    fontWeight: '800',
+    fontSize: fonts.title,
+    fontWeight: '700',
   },
   message: {
     color: colors.ink,
     fontSize: fonts.body,
-    lineHeight: 30,
+    lineHeight: 24,
   },
   local: {
     color: colors.green,
-    fontSize: fonts.body,
-    fontWeight: '800',
+    fontSize: fonts.meta,
+    fontWeight: '700',
   },
   seekHit: {
     paddingVertical: 12,
   },
   track: {
-    height: 14,
-    borderRadius: 7,
+    height: 10,
+    borderRadius: 5,
     backgroundColor: colors.line,
     overflow: 'hidden',
   },
@@ -165,8 +165,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   time: {
-    fontSize: 22,
-    fontWeight: '800',
+    fontSize: fonts.body,
+    fontWeight: '700',
     color: colors.ink,
   },
   transport: {

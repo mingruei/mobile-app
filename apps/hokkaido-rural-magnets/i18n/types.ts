@@ -3,6 +3,8 @@ export type Locale = 'zh-Hant';
 export type TranslationDictionary = {
   app: {
     title: string;
+    wideLayoutSelectStation: string;
+    wideLayoutMapHint: string;
   };
   common: {
     all: string;

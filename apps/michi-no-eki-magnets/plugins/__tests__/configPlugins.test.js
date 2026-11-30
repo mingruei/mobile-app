@@ -11,6 +11,15 @@ jest.mock('@expo/config-plugins', () => ({
     callback({ modResults: {} });
     return config;
   }),
+  withAppDelegate: jest.fn((config, callback) => {
+    callback({
+      modResults: {
+        language: 'swift',
+        contents: '',
+      },
+    });
+    return config;
+  }),
   withAppBuildGradle: jest.fn((config, callback) => {
     callback({
       modResults: {
@@ -54,7 +63,7 @@ const withAndroidPlayMediaCompliance = require('../withAndroidPlayMediaComplianc
 const withAndroidReleaseFileName = require('../withAndroidReleaseFileName');
 const withAndroidReleaseSigning = require('../withAndroidReleaseSigning');
 const withFmtXcode26Fix = require('../withFmtXcode26Fix');
-const withIosSceneLifecycle = require('../withIosSceneLifecycle');
+const { patchAppDelegate: patchSceneLifecycleAppDelegate } = require('../withIosSceneLifecycle');
 const withIosUsageDescriptions = require('../withIosUsageDescriptions');
 const withHermesDsym = require('../withHermesDsym');
 
@@ -358,60 +367,29 @@ describe('withAndroidPlayMediaCompliance', () => {
 });
 
 describe('withIosSceneLifecycle', () => {
-  it('patches AppDelegate for UIScene lifecycle and SceneDelegate', async () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scene-lifecycle-'));
-    const appDir = path.join(tempDir, 'michi');
-    fs.mkdirSync(appDir);
-    const appDelegatePath = path.join(appDir, 'AppDelegate.swift');
-    fs.writeFileSync(
-      appDelegatePath,
-      [
-        'import ReactAppDependencyProvider',
-        'class AppDelegate: ExpoAppDelegate {',
-        '  var reactNativeFactory: RCTReactNativeFactory?',
-        '  public override func application(',
-        '    _ application: UIApplication,',
-        '    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil',
-        '  ) -> Bool {',
-        '#if os(iOS) || os(tvOS)',
-        '    window = UIWindow(frame: UIScreen.main.bounds)',
-        '    factory.startReactNative(',
-        '      withModuleName: "main",',
-        '      in: window,',
-        '      launchOptions: launchOptions)',
-        '#endif',
-        '    return super.application(application, didFinishLaunchingWithOptions: launchOptions)',
-        '  }',
-        '}',
-        '',
-      ].join('\n'),
-    );
+  const sdk54WindowBlock = `#if os(iOS) || os(tvOS)
+    window = UIWindow(frame: UIScreen.main.bounds)
+    factory.startReactNative(
+      withModuleName: "main",
+      in: window,
+      launchOptions: launchOptions)
+#endif
+`;
 
-    await withIosSceneLifecycle({
-      name: 'test',
-      slug: 'test',
-      modRequest: { platformProjectRoot: tempDir },
-    });
+  it('moves React Native startup into SceneDelegate for SDK 54 AppDelegate', () => {
+    const patched = patchSceneLifecycleAppDelegate(sdk54WindowBlock);
 
-    expect(withDangerousMod).toHaveBeenCalled();
-    const updated = fs.readFileSync(appDelegatePath, 'utf8');
-    expect(updated).toContain('var launchOptions:');
-    expect(updated).toContain('self.launchOptions = launchOptions');
-    expect(updated).toContain('class SceneDelegate');
-    expect(updated).toContain('canImport(EXDevLauncher)');
-    expect(updated).not.toContain('window = UIWindow(frame: UIScreen.main.bounds)');
+    expect(patched).toContain('@objc(SceneDelegate)');
+    expect(patched).toContain('class SceneDelegate');
+    expect(patched).toContain('UIWindow(windowScene: windowScene)');
+    expect(patched).toContain('autoSetupStart(window)');
+    expect(patched).not.toContain('UIWindow(frame: UIScreen.main.bounds)');
   });
 
-  it('throws when AppDelegate.swift cannot be found uniquely', async () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scene-lifecycle-missing-'));
-
-    await expect(
-      withIosSceneLifecycle({
-        name: 'test',
-        slug: 'test',
-        modRequest: { platformProjectRoot: tempDir },
-      }),
-    ).rejects.toThrow('Failed to find AppDelegate.swift for the UIScene lifecycle.');
+  it('is idempotent when the scene marker is already present', () => {
+    const once = patchSceneLifecycleAppDelegate(sdk54WindowBlock);
+    const twice = patchSceneLifecycleAppDelegate(once);
+    expect(twice).toBe(once);
   });
 });
 

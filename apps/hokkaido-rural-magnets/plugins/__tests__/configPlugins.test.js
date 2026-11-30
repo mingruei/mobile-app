@@ -39,6 +39,7 @@ const permissionMessages = require('../permissionMessages');
 const withAndroidReleaseFileName = require('../withAndroidReleaseFileName');
 const withAndroidReleaseSigning = require('../withAndroidReleaseSigning');
 const withFmtXcode26Fix = require('../withFmtXcode26Fix');
+const { patchAppDelegate: patchSceneLifecycleAppDelegate } = require('../withIosSceneLifecycle');
 const withIosUsageDescriptions = require('../withIosUsageDescriptions');
 const withHermesDsym = require('../withHermesDsym');
 
@@ -318,6 +319,33 @@ ${marked}`,
   });
 });
 
+describe('withIosSceneLifecycle', () => {
+  const sdk54WindowBlock = `#if os(iOS) || os(tvOS)
+    window = UIWindow(frame: UIScreen.main.bounds)
+    factory.startReactNative(
+      withModuleName: "main",
+      in: window,
+      launchOptions: launchOptions)
+#endif
+`;
+
+  it('moves React Native startup into SceneDelegate for SDK 54 AppDelegate', () => {
+    const patched = patchSceneLifecycleAppDelegate(sdk54WindowBlock);
+
+    expect(patched).toContain('@objc(SceneDelegate)');
+    expect(patched).toContain('class SceneDelegate');
+    expect(patched).toContain('UIWindow(windowScene: windowScene)');
+    expect(patched).toContain('autoSetupStart(window)');
+    expect(patched).not.toContain('UIWindow(frame: UIScreen.main.bounds)');
+  });
+
+  it('is idempotent when the scene marker is already present', () => {
+    const once = patchSceneLifecycleAppDelegate(sdk54WindowBlock);
+    const twice = patchSceneLifecycleAppDelegate(once);
+    expect(twice).toBe(once);
+  });
+});
+
 describe('withFmtXcode26Fix', () => {
   it('inserts fmt workaround into Podfile post_install', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fmt-fix-'));
@@ -340,5 +368,7 @@ describe('withFmtXcode26Fix', () => {
     const updated = fs.readFileSync(podfilePath, 'utf8');
     expect(updated).toContain('Xcode 26 workaround');
     expect(updated).toContain('FMT_USE_CONSTEVAL 0');
+    expect(updated).toContain('Keep pod deployment targets aligned with the app');
+    expect(updated).toContain('IPHONEOS_DEPLOYMENT_TARGET');
   });
 });

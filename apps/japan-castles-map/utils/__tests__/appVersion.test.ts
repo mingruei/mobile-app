@@ -5,8 +5,8 @@ import { getAppVersionInfo } from '../appVersion';
 
 jest.mock('expo-constants', () => ({
   expoConfig: {
-    version: '1.4.3',
-    ios: { buildNumber: '16' },
+    version: '1.5.0',
+    ios: { buildNumber: '17' },
     android: { versionCode: 57 },
   },
   nativeAppVersion: '9.9.9',
@@ -22,8 +22,8 @@ describe('getAppVersionInfo', () => {
       value: originalOS,
     });
     (Constants as { expoConfig: unknown }).expoConfig = {
-      version: '1.4.3',
-      ios: { buildNumber: '16' },
+      version: '1.5.0',
+      ios: { buildNumber: '17' },
       android: { versionCode: 57 },
     };
   });
@@ -35,8 +35,8 @@ describe('getAppVersionInfo', () => {
     });
 
     expect(getAppVersionInfo()).toEqual({
-      version: '1.4.3',
-      build: '16',
+      version: '1.5.0',
+      build: '17',
     });
   });
 
@@ -47,7 +47,7 @@ describe('getAppVersionInfo', () => {
     });
 
     expect(getAppVersionInfo()).toEqual({
-      version: '1.4.3',
+      version: '1.5.0',
       build: '57',
     });
   });
@@ -58,12 +58,12 @@ describe('getAppVersionInfo', () => {
       value: 'ios',
     });
     (Constants as { expoConfig: unknown }).expoConfig = {
-      version: '1.4.3',
+      version: '1.5.0',
       ios: {},
     };
 
     expect(getAppVersionInfo()).toEqual({
-      version: '1.4.3',
+      version: '1.5.0',
       build: '99',
     });
   });

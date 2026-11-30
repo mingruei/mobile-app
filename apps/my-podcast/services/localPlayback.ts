@@ -2,12 +2,19 @@ import { requireOptionalNativeModule } from 'expo';
 
 type PlaybackSubscription = { remove: () => void };
 
+export type LocalRemoteCommand = 'next' | 'previous';
+
 export type LocalPlaybackStatus = {
   playing: boolean;
   finished: boolean;
   positionMillis: number;
   durationMillis: number;
   filename?: string;
+  remoteCommand?: LocalRemoteCommand;
+  autoAdvanced?: boolean;
+  autoAdvanceFailed?: boolean;
+  episodeId?: string;
+  showId?: string;
 };
 
 type PlaybackNative = {
@@ -18,6 +25,16 @@ type PlaybackNative = {
   seekLocal(positionMillis: number): LocalPlaybackStatus;
   stopLocal(): void;
   localStatus(): unknown;
+  armNextLocal(options: {
+    uri: string;
+    positionMillis: number;
+    title: string;
+    showTitle: string;
+    episodeId: string;
+    showId: string;
+  }): void;
+  clearArmedNextLocal(): void;
+  scheduleArmedNextLocal(delaySeconds: number): void;
   addListener(eventName: 'playback', listener: (payload: unknown) => void): PlaybackSubscription;
 };
 
@@ -30,12 +47,23 @@ export function parseLocalStatus(value: unknown): LocalPlaybackStatus | null {
   const durationMillis = Number(record.durationMillis);
   if (!Number.isFinite(positionMillis) || !Number.isFinite(durationMillis)) return null;
   const filename = typeof record.filename === 'string' ? record.filename : undefined;
+  const remote =
+    record.remoteCommand === 'next' || record.remoteCommand === 'previous'
+      ? record.remoteCommand
+      : undefined;
+  const episodeId = typeof record.episodeId === 'string' ? record.episodeId : undefined;
+  const showId = typeof record.showId === 'string' ? record.showId : undefined;
   return {
     playing: record.playing === true,
     finished: record.finished === true,
     positionMillis,
     durationMillis,
     ...(filename ? { filename } : {}),
+    ...(remote ? { remoteCommand: remote } : {}),
+    ...(record.autoAdvanced === true ? { autoAdvanced: true } : {}),
+    ...(record.autoAdvanceFailed === true ? { autoAdvanceFailed: true } : {}),
+    ...(episodeId ? { episodeId } : {}),
+    ...(showId ? { showId } : {}),
   };
 }
 
@@ -87,6 +115,25 @@ export function stopLocalFile(): void {
 export function readLocalStatus(): LocalPlaybackStatus | null {
   if (!native) return null;
   return parseLocalStatus(native.localStatus());
+}
+
+export function armNextLocalFile(input: {
+  uri: string;
+  positionMillis: number;
+  title: string;
+  showTitle: string;
+  episodeId: string;
+  showId: string;
+}): void {
+  native?.armNextLocal(input);
+}
+
+export function clearArmedNextLocalFile(): void {
+  native?.clearArmedNextLocal();
+}
+
+export function scheduleArmedNextLocalFile(delaySeconds: number): void {
+  native?.scheduleArmedNextLocal(delaySeconds);
 }
 
 export function addLocalPlaybackListener(listener: (payload: unknown) => void): { remove: () => void } {

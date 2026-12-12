@@ -16,10 +16,12 @@ Options:
   --must <path>             Must-visit patterns JSON
   --routes                  Compute Google Routes legs (requires API key + lodging)
   --avoid-tolls             Prefer toll-free drive routes
-  --day-budget-min <n>      Day load budget minutes (default 600)
+  --day-budget-min <n>      Day load budget minutes for packing + over-budget (default 600)
+  --drive-buffer <ratio>    Extra fraction on drive time, e.g. 0.1 = +10% (default 0.1)
+  --pack-by-stops           Pack lodging days by maxStops instead of time budget
   --merge-km <n>            Cluster merge distance
-  --max-stops <n>           Max stops per day
-  --no-ai                   Skip AI enrich
+  --max-stops <n>           Max stops per day (stop-pack mode; time mode uses as soft ceiling)
+  --no-ai                   Skip AI enrich / AI dwell overrides
   --help                    Show help
 `);
 }
@@ -69,6 +71,8 @@ async function main(): Promise<void> {
     enableRoutes: hasFlag(args, '--routes'),
     avoidTolls: hasFlag(args, '--avoid-tolls'),
     dayBudgetMinutes: readNumber(args, '--day-budget-min', 600),
+    driveBufferRatio: readNumber(args, '--drive-buffer', 0.1),
+    packByTime: !hasFlag(args, '--pack-by-stops'),
     mergeKm: readNumber(args, '--merge-km'),
     maxStopsPerDay: readNumber(args, '--max-stops'),
     noAi: hasFlag(args, '--no-ai'),

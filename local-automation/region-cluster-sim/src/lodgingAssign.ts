@@ -1,10 +1,13 @@
+import { estimateChainLoad, type DriveEstimateParams } from './dayLoadEstimate.ts';
 import { haversineKm } from './haversine.ts';
+import type { DwellEstimate } from './dwellEstimate.ts';
 import type {
   CapacityParams,
   CapacityResult,
   ClusterResult,
   DayDraft,
   DayStopDraft,
+  LatLng,
   LodgingSchedule,
   Outlier,
   SimPlace,
@@ -19,9 +22,18 @@ export type LodgingAssignOptions = {
   params?: Partial<CapacityParams>;
   mustVisitIndexes?: ReadonlySet<number>;
   lodgingBiasKm?: number;
+  /** Per-place dwell minutes (heuristic/AI). Missing → params.defaultDwellMinutes. */
+  dwellByPlace?: ReadonlyMap<number, DwellEstimate | number>;
+  /** Soft day time budget. Default 600. */
+  dayBudgetMinutes?: number;
+  /** Pack by dwell + buffered drive instead of maxStops. Default true. */
+  packByTime?: boolean;
+  driveEstimate?: DriveEstimateParams;
+  /** Absolute stop ceiling even when packing by time (sanity). Default 8. */
+  hardMaxStops?: number;
 };
 
-function placePoint(place: SimPlace) {
+function placePoint(place: SimPlace): LatLng {
   return { latitude: place.latitude, longitude: place.longitude };
 }
 
@@ -33,6 +45,32 @@ function lodgingPoint(lodging: LodgingSchedule, dayIndex: number) {
     latitude: night.lodging.latitude,
     longitude: night.lodging.longitude,
   };
+}
+
+function dayStartPoint(
+  lodging: LodgingSchedule,
+  dayIndex: number,
+): LatLng | null {
+  if (dayIndex === 1 && lodging.tripStart) {
+    return {
+      latitude: lodging.tripStart.latitude,
+      longitude: lodging.tripStart.longitude,
+    };
+  }
+  const prev = lodgingPoint(lodging, dayIndex - 1);
+  if (prev) return prev;
+  return lodgingPoint(lodging, dayIndex);
+}
+
+function resolveDwell(
+  placeIndex: number,
+  dwellByPlace: LodgingAssignOptions['dwellByPlace'],
+  fallback: number,
+): number {
+  const raw = dwellByPlace?.get(placeIndex);
+  if (raw == null) return fallback;
+  if (typeof raw === 'number') return raw;
+  return raw.dwellMinutes;
 }
 
 /**
@@ -51,16 +89,53 @@ function scorePlaceForDay(
 
   const prev = lodgingPoint(lodging, dayIndex - 1);
   const start =
-    dayIndex === 1 && lodging.tripStart
-      ? lodging.tripStart
-      : prev;
+    dayIndex === 1 && lodging.tripStart ? lodging.tripStart : prev;
 
   const fromStart = start
     ? haversineKm(placePoint(place), start)
     : toTonight;
 
-  // Prefer places near tonight's lodging, with a soft pull from the day's start.
   return toTonight + 0.35 * fromStart - lodgingBiasKm * 0.15;
+}
+
+function orderStopsFromStart(
+  places: readonly SimPlace[],
+  indexes: readonly number[],
+  start: LatLng | null,
+): number[] {
+  return [...indexes].sort((a, b) => {
+    if (!start) return a - b;
+    return (
+      haversineKm(placePoint(places[a]!), start) -
+      haversineKm(placePoint(places[b]!), start)
+    );
+  });
+}
+
+function estimateDayLoadForStops(
+  places: readonly SimPlace[],
+  lodging: LodgingSchedule,
+  dayIndex: number,
+  stopIndexes: readonly number[],
+  dwellOf: (placeIndex: number) => number,
+  driveEstimate: DriveEstimateParams,
+): number {
+  const start = dayStartPoint(lodging, dayIndex);
+  const end = lodgingPoint(lodging, dayIndex);
+  if (!start || !end) return Infinity;
+
+  const ordered = orderStopsFromStart(places, stopIndexes, start);
+  const points: LatLng[] = [start];
+  const dwells: number[] = [0];
+  for (const idx of ordered) {
+    const place = places[idx];
+    if (!place?.hasCoords) continue;
+    points.push(placePoint(place));
+    dwells.push(dwellOf(idx));
+  }
+  points.push(end);
+  dwells.push(0);
+  return estimateChainLoad(points, dwells, driveEstimate).dayLoadMinutes;
 }
 
 export function assignDaysByLodging(options: LodgingAssignOptions): CapacityResult {
@@ -71,35 +146,40 @@ export function assignDaysByLodging(options: LodgingAssignOptions): CapacityResu
     existingDayCount,
     mustVisitIndexes = new Set(),
     lodgingBiasKm = 25,
+    dwellByPlace,
+    packByTime = true,
+    dayBudgetMinutes = 600,
+    driveEstimate = { speedKmh: 40, bufferRatio: 0.1 },
+    hardMaxStops = 8,
   } = options;
   const params: CapacityParams = {
     ...DEFAULT_CAPACITY_PARAMS,
     ...options.params,
   };
 
+  const dwellOf = (placeIndex: number) =>
+    resolveDwell(placeIndex, dwellByPlace, params.defaultDwellMinutes);
+
   const dayIndexes = lodging.nights
     .map((n) => n.dayIndex)
     .filter((d) => d >= 1 && d <= existingDayCount)
     .sort((a, b) => a - b);
 
-  const assigned = new Map<number, number>(); // placeIndex -> dayIndex
-  const pending: Outlier[] = [...cluster.outliers];
+  const pendingFiltered = [...cluster.outliers].filter(
+    (o) => !mustVisitIndexes.has(o.placeIndex),
+  );
   const candidateIndexes = new Set<number>();
 
   for (const region of cluster.regions) {
     for (const idx of region.placeIndexes) candidateIndexes.add(idx);
   }
-  // Must-visit places are always candidates even if corridor/cluster dropped them.
   for (const idx of mustVisitIndexes) candidateIndexes.add(idx);
 
-  // Remove must/pending duplicates from pending if they are now candidates.
-  const pendingFiltered = pending.filter((o) => !mustVisitIndexes.has(o.placeIndex));
-
-  // Greedy: assign each place to best lodging day under capacity.
   const dayStops = new Map<number, number[]>();
   for (const d of dayIndexes) dayStops.set(d, []);
 
-  const scored: Array<{ placeIndex: number; dayIndex: number; score: number }> = [];
+  const scored: Array<{ placeIndex: number; dayIndex: number; score: number }> =
+    [];
   for (const placeIndex of candidateIndexes) {
     const place = places[placeIndex];
     if (!place?.hasCoords) continue;
@@ -117,7 +197,6 @@ export function assignDaysByLodging(options: LodgingAssignOptions): CapacityResu
     }
   }
 
-  // Must-visit first, then by score.
   scored.sort((a, b) => {
     const am = mustVisitIndexes.has(a.placeIndex) ? 0 : 1;
     const bm = mustVisitIndexes.has(b.placeIndex) ? 0 : 1;
@@ -125,12 +204,38 @@ export function assignDaysByLodging(options: LodgingAssignOptions): CapacityResu
     return a.score - b.score;
   });
 
+  const stopCeiling = packByTime
+    ? Math.max(hardMaxStops, params.maxStopsPerDay)
+    : params.maxStopsPerDay;
+
+  const canFit = (
+    dayIndex: number,
+    placeIndex: number,
+  ): { ok: boolean; load: number } => {
+    const current = dayStops.get(dayIndex) ?? [];
+    if (current.length >= stopCeiling) {
+      return { ok: false, load: Infinity };
+    }
+    if (!packByTime) {
+      return { ok: current.length < params.maxStopsPerDay, load: current.length };
+    }
+    const next = [...current, placeIndex];
+    const load = estimateDayLoadForStops(
+      places,
+      lodging,
+      dayIndex,
+      next,
+      dwellOf,
+      driveEstimate,
+    );
+    return { ok: load <= dayBudgetMinutes, load };
+  };
+
   for (const item of scored) {
     const place = places[item.placeIndex]!;
     const tonight = lodgingPoint(lodging, item.dayIndex);
     if (!tonight) continue;
 
-    // Soft lodging gate: far from tonight's lodging goes to pending unless must-visit.
     const dist = haversineKm(placePoint(place), tonight);
     if (dist > lodgingBiasKm * 2.2 && !mustVisitIndexes.has(item.placeIndex)) {
       pendingFiltered.push({
@@ -143,27 +248,21 @@ export function assignDaysByLodging(options: LodgingAssignOptions): CapacityResu
     }
 
     let targetDay = item.dayIndex;
-    let list = dayStops.get(targetDay)!;
+    let fit = canFit(targetDay, item.placeIndex);
 
-    if (list.length >= params.maxStopsPerDay) {
-      // Spill to another night with the same lodging label if possible
-      // (prefer emptier same-label days; works for must-visit too).
+    if (!fit.ok) {
       const sameLabelDays = dayIndexes
         .filter((d) => {
           const n = lodgingPoint(lodging, d);
-          return (
-            n &&
-            n.label === tonight.label &&
-            (dayStops.get(d)?.length ?? 0) < params.maxStopsPerDay
-          );
+          return n && n.label === tonight.label;
         })
-        .sort(
-          (a, b) =>
-            (dayStops.get(a)?.length ?? 0) - (dayStops.get(b)?.length ?? 0),
-        );
+        .map((d) => ({ dayIndex: d, fit: canFit(d, item.placeIndex) }))
+        .filter((x) => x.fit.ok)
+        .sort((a, b) => a.fit.load - b.fit.load);
+
       if (sameLabelDays.length > 0) {
-        targetDay = sameLabelDays[0]!;
-        list = dayStops.get(targetDay)!;
+        targetDay = sameLabelDays[0]!.dayIndex;
+        fit = sameLabelDays[0]!.fit;
       } else if (!mustVisitIndexes.has(item.placeIndex)) {
         pendingFiltered.push({
           placeIndex: item.placeIndex,
@@ -173,33 +272,21 @@ export function assignDaysByLodging(options: LodgingAssignOptions): CapacityResu
         });
         continue;
       }
-      // Must-visit may still exceed when every same-label day is full.
+      // Must-visit may still exceed budget when no day fits.
     }
 
-    list.push(item.placeIndex);
-    assigned.set(item.placeIndex, targetDay);
+    dayStops.get(targetDay)!.push(item.placeIndex);
   }
 
-  // Order stops within each day by distance from day's start.
   const days: DayDraft[] = [];
   for (const dayIndex of dayIndexes) {
     const indexes = dayStops.get(dayIndex) ?? [];
-    const prev = lodgingPoint(lodging, dayIndex - 1);
-    const start =
-      dayIndex === 1 && lodging.tripStart
-        ? lodging.tripStart
-        : prev ?? lodgingPoint(lodging, dayIndex);
-    const ordered = [...indexes].sort((a, b) => {
-      if (!start) return a - b;
-      return (
-        haversineKm(placePoint(places[a]!), start) -
-        haversineKm(placePoint(places[b]!), start)
-      );
-    });
+    const start = dayStartPoint(lodging, dayIndex);
+    const ordered = orderStopsFromStart(places, indexes, start);
     const stops: DayStopDraft[] = ordered.map((placeIndex) => ({
       placeIndex,
       regionId: 'lodging',
-      dwellMinutes: params.defaultDwellMinutes,
+      dwellMinutes: dwellOf(placeIndex),
       notes: mustVisitIndexes.has(placeIndex) ? 'must-visit' : '',
     }));
     const night = lodgingPoint(lodging, dayIndex);
@@ -211,7 +298,6 @@ export function assignDaysByLodging(options: LodgingAssignOptions): CapacityResu
     });
   }
 
-  // Truncate/pad to existingDayCount for report stability.
   const trimmed = days.filter((d) => d.dayIndex <= existingDayCount);
   while (trimmed.length < existingDayCount) {
     const next = trimmed.length + 1;

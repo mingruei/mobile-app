@@ -30,7 +30,11 @@ Flags:
 |------|---------|
 | `--routes` | Call Google Routes `computeRoutes` for each day chain |
 | `--avoid-tolls` | Prefer toll-free drive |
-| `--day-budget-min <n>` | Mark days whose drive+dwell exceeds N minutes (default 600) |
+| `--day-budget-min <n>` | Day load budget (packing + over-budget flag), default 600 |
+| `--drive-buffer <ratio>` | Extra fraction on drive time (default `0.1` = +10%) |
+| `--pack-by-stops` | Use maxStops packing instead of time budget |
+
+Lodging days pack by **dwell + buffered drive ≤ budget** (not maxStops). Dwell comes from label heuristics; set `OPENAI_ENRICH=1` for AI dwell overrides. During packing, drive is crow-flight @ ~40 km/h; `--routes` refines afterward.
 
 Without `--routes`, no Maps quota is used.
 

@@ -11,6 +11,7 @@ import {
   type LodgingFixture,
 } from './lodgingPresets.ts';
 import { assignDaysByLodging } from './lodgingAssign.ts';
+import { estimateDwellsWithOptionalAi } from './dwellEstimate.ts';
 import { matchMustVisit } from './mustVisit.ts';
 import { enrichWithOpenAi } from './openaiEnrich.ts';
 import { parseKmlToSimPlaces } from './parseKml.ts';
@@ -55,6 +56,10 @@ export type PipelineOptions = {
   enableRoutes?: boolean;
   avoidTolls?: boolean;
   dayBudgetMinutes?: number;
+  /** Per-leg / total drive buffer ratio for packing + budget. Default 0.1. */
+  driveBufferRatio?: number;
+  /** Pack lodging days by time budget (default true). */
+  packByTime?: boolean;
   noAi?: boolean;
   maxPlaces?: number;
 };
@@ -113,7 +118,6 @@ export async function runPipeline(options: PipelineOptions): Promise<{
   const mustPatterns = loadMustPatterns(options.mustPath);
   const must = matchMustVisit(places, mustPatterns);
 
-  // Re-include must-visit places that corridor/cluster parked in pending.
   if (must.placeIndexes.size > 0) {
     cluster = {
       ...cluster,
@@ -132,6 +136,18 @@ export async function runPipeline(options: PipelineOptions): Promise<{
     capacityParams.defaultDwellMinutes = options.defaultDwellMinutes;
   }
 
+  const dayBudgetMinutes = options.dayBudgetMinutes ?? 600;
+  const driveBufferRatio = options.driveBufferRatio ?? 0.1;
+  const packByTime = options.packByTime !== false;
+
+  const dwellByPlace = lodging
+    ? await estimateDwellsWithOptionalAi({
+        places,
+        fallback: capacityParams.defaultDwellMinutes ?? 60,
+        noAi: options.noAi === true,
+      })
+    : null;
+
   const capacity = lodging
     ? assignDaysByLodging({
         places,
@@ -140,6 +156,10 @@ export async function runPipeline(options: PipelineOptions): Promise<{
         existingDayCount: options.days,
         params: capacityParams,
         mustVisitIndexes: must.placeIndexes,
+        dwellByPlace: dwellByPlace ?? undefined,
+        dayBudgetMinutes,
+        packByTime,
+        driveEstimate: { speedKmh: 40, bufferRatio: driveBufferRatio },
       })
     : assignDaysByCapacity(
         places,
@@ -159,7 +179,6 @@ export async function runPipeline(options: PipelineOptions): Promise<{
       ai?.regions.find((r) => r.regionId === region.regionId)?.name ?? region.regionId;
   }
 
-  const dayBudgetMinutes = options.dayBudgetMinutes ?? 600;
   let dayRoutes = null as SimReport['dayRoutes'];
   if (options.enableRoutes) {
     if (!lodging) {
@@ -171,6 +190,7 @@ export async function runPipeline(options: PipelineOptions): Promise<{
       days: capacity.days,
       lodging,
       dayBudgetMinutes,
+      driveBufferRatio,
       avoidTolls: options.avoidTolls === true,
       fetchLeg: useMock ? mockFetchRouteLeg : fetchRouteLeg,
     });
@@ -187,7 +207,8 @@ export async function runPipeline(options: PipelineOptions): Promise<{
     mustVisitMatched: must.matched,
     mustVisitUnmatched: must.unmatched,
     dayRoutes,
-    dayBudgetMinutes: options.enableRoutes ? dayBudgetMinutes : null,
+    dayBudgetMinutes: lodging || options.enableRoutes ? dayBudgetMinutes : null,
+    driveBufferRatio: lodging || options.enableRoutes ? driveBufferRatio : null,
     ai,
     regionNames,
     generatedAt: new Date().toISOString(),

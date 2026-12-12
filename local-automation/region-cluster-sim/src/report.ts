@@ -38,8 +38,13 @@ function renderDayRoutes(plan: DayRoutePlan | undefined, dayBudgetMinutes: numbe
   }
   const budget = dayBudgetMinutes ?? 600;
   const flag = plan.overBudget ? ' · ⚠ 過長' : '';
+  const rawDrive = formatDrive(plan.totalDriveSeconds);
+  const buffered =
+    plan.bufferedDriveMinutes != null
+      ? `（含 buffer ${formatMinutes(plan.bufferedDriveMinutes)}）`
+      : '';
   lines.push(
-    `  當日合計：移動 ${formatDrive(plan.totalDriveSeconds)} · 停留 ${formatMinutes(plan.totalDwellMinutes)} · 總負載 ${formatMinutes(plan.dayLoadMinutes)}（預算 ${formatMinutes(budget)}）${flag}`,
+    `  當日合計：移動 ${rawDrive}${buffered} · 停留 ${formatMinutes(plan.totalDwellMinutes)} · 總負載 ${formatMinutes(plan.dayLoadMinutes)}（預算 ${formatMinutes(budget)}）${flag}`,
   );
   return lines;
 }

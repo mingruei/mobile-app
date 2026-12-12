@@ -118,7 +118,9 @@ describe('buildDayRoutes', () => {
     assert.equal(plans[0]!.legs.length, 3);
     assert.equal(plans[0]!.totalDriveSeconds, 5400);
     assert.equal(plans[0]!.totalDwellMinutes, 180);
-    assert.equal(plans[0]!.dayLoadMinutes, 270);
+    // 90 drive min * 1.1 buffer + 180 dwell = 279
+    assert.equal(plans[0]!.bufferedDriveMinutes, 99);
+    assert.equal(plans[0]!.dayLoadMinutes, 279);
     assert.equal(plans[0]!.overBudget, true);
   });
 

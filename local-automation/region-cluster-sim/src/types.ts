@@ -120,6 +120,8 @@ export type DayRoutePlan = {
   totalDriveSeconds: number;
   totalDistanceMeters: number;
   totalDwellMinutes: number;
+  /** Drive minutes after per-leg buffer (used for budget check). */
+  bufferedDriveMinutes: number;
   dayLoadMinutes: number;
   overBudget: boolean;
 };
@@ -142,6 +144,7 @@ export type SimReport = {
   mustVisitUnmatched: string[];
   dayRoutes: DayRoutePlan[] | null;
   dayBudgetMinutes: number | null;
+  driveBufferRatio: number | null;
   ai: AiEnrichment | null;
   regionNames: Record<string, string>;
   generatedAt: string;

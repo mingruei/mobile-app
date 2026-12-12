@@ -1,3 +1,4 @@
+import { applyDriveBufferMinutes } from './dayLoadEstimate.ts';
 import { fetchRouteLeg, type RouteEndpoint } from './googleRoutes.ts';
 import type {
   DayDraft,
@@ -12,6 +13,8 @@ export type BuildDayRoutesOptions = {
   days: readonly DayDraft[];
   lodging: LodgingSchedule;
   dayBudgetMinutes?: number;
+  /** Applied to total drive when computing day load / over-budget. Default 0.1. */
+  driveBufferRatio?: number;
   avoidTolls?: boolean;
   apiKey?: string | null;
   fetchLeg?: typeof fetchRouteLeg;
@@ -121,6 +124,7 @@ export async function buildDayRoutes(
     days,
     lodging,
     dayBudgetMinutes = 600,
+    driveBufferRatio = 0.1,
     avoidTolls = false,
     apiKey,
     fetchLeg = fetchRouteLeg,
@@ -141,7 +145,10 @@ export async function buildDayRoutes(
     const totalDriveSeconds = legs.reduce((sum, leg) => sum + leg.durationSeconds, 0);
     const totalDistanceMeters = legs.reduce((sum, leg) => sum + leg.distanceMeters, 0);
     const totalDwellMinutes = day.stops.reduce((sum, stop) => sum + stop.dwellMinutes, 0);
-    const dayLoadMinutes = Math.round(totalDriveSeconds / 60) + totalDwellMinutes;
+    const bufferedDriveMinutes = Math.round(
+      applyDriveBufferMinutes(totalDriveSeconds / 60, driveBufferRatio),
+    );
+    const dayLoadMinutes = bufferedDriveMinutes + totalDwellMinutes;
 
     plans.push({
       dayIndex: day.dayIndex,
@@ -149,6 +156,7 @@ export async function buildDayRoutes(
       totalDriveSeconds,
       totalDistanceMeters,
       totalDwellMinutes,
+      bufferedDriveMinutes,
       dayLoadMinutes,
       overBudget: dayLoadMinutes > dayBudgetMinutes,
     });

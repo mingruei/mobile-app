@@ -15,7 +15,7 @@ import type {
 export const DEFAULT_CAPACITY_PARAMS: CapacityParams = {
   maxStopsPerDay: 4,
   maxRegionSpanKmPerDay: 80,
-  defaultDwellMinutes: 90,
+  defaultDwellMinutes: 60,
 };
 
 function placePoint(place: SimPlace) {

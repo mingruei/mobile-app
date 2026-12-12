@@ -74,11 +74,13 @@ describe('renderReportText day routes', () => {
           totalDriveSeconds: 2700,
           totalDistanceMeters: 32000,
           totalDwellMinutes: 90,
-          dayLoadMinutes: 135,
+          bufferedDriveMinutes: 50,
+          dayLoadMinutes: 140,
           overBudget: true,
         },
       ],
       dayBudgetMinutes: 100,
+      driveBufferRatio: 0.1,
       ai: null,
       regionNames: {},
       generatedAt: '2026-01-01T00:00:00.000Z',
@@ -86,7 +88,7 @@ describe('renderReportText day routes', () => {
 
     const text = renderReportText(report);
     assert.match(text, /大分機場 → 府内城跡 · 25 分 · 18 km/);
-    assert.match(text, /當日合計：移動 45 分 · 停留 1 小時 30 分 · 總負載 2 小時 15 分/);
+    assert.match(text, /當日合計：移動 45 分（含 buffer 50 分） · 停留 1 小時 30 分 · 總負載 2 小時 20 分/);
     assert.match(text, /過長/);
     assert.match(text, /## 過長天數/);
   });

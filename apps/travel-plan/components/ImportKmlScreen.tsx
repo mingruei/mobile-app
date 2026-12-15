@@ -12,6 +12,7 @@ import type { Trip } from '../types/trip';
 import { colors, fonts } from '../theme';
 import { applyKmlPlaceAssignments } from '../utils/applyKmlItineraryPlan';
 import { formatDisplayDate } from '../utils/formatTime';
+import { autoPlanItinerary } from '../utils/autoPlanItinerary';
 import {
   assignPlacesToDaysByTimeBudget,
   planningDayAnchors,
@@ -89,6 +90,8 @@ export function ImportKmlScreen({ trip, onBack, onApplyTrip }: ImportKmlScreenPr
   const [placeRefs, setPlaceRefs] = useState<PlaceRef[]>([]);
   /** number = dayIndex；null = 捨棄；'pending' = 備用地點 */
   const [assignments, setAssignments] = useState<PlaceDayAssignment[]>([]);
+  /** Place indexes marked must-visit for smart auto-plan. */
+  const [mustIndexes, setMustIndexes] = useState<Set<number>>(() => new Set());
   const [selectedPlaceIndex, setSelectedPlaceIndex] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -227,6 +230,7 @@ export function ImportKmlScreen({ trip, onBack, onApplyTrip }: ImportKmlScreenPr
             ),
           ),
         );
+        setMustIndexes(new Set());
         setSelectedPlaceIndex(null);
         setPhase('assign');
       } catch (err) {
@@ -255,6 +259,7 @@ export function ImportKmlScreen({ trip, onBack, onApplyTrip }: ImportKmlScreenPr
     const result = assignPlacesToDaysByTimeBudget(trip, placeRefs, {
       dayBudgetMinutes: 600,
       driveEstimate: { speedKmh: 40, bufferRatio: 0.1 },
+      mustVisitIndexes: mustIndexes,
     });
     setAssignments(result.assignments);
     setSelectedPlaceIndex(null);
@@ -262,6 +267,39 @@ export function ImportKmlScreen({ trip, onBack, onApplyTrip }: ImportKmlScreenPr
       '已依時間預算分派',
       `各日 ${result.assignments.filter((a) => typeof a === 'number').length} 個；備用地點 ${result.pendingPlaceIndexes.length} 個（超過當日負載或離走廊太遠）。可再手動調整後套用。`,
     );
+  };
+
+  const handleSmartAutoPlan = () => {
+    if (placeRefs.length === 0) return;
+    const patterns = [...mustIndexes]
+      .map((i) => placeRefs[i]?.label)
+      .filter((label): label is string => Boolean(label));
+    const result = autoPlanItinerary(trip, placeRefs, {
+      mustPatterns: patterns,
+      dayBudgetMinutes: 600,
+      driveBufferRatio: 0.1,
+      corridorMaxKm: 70,
+    });
+    setAssignments(result.assignments);
+    setSelectedPlaceIndex(null);
+    Alert.alert(
+      '已智慧排程',
+      [
+        `群集 ${result.cluster.regions.length} 區`,
+        `必去 ${result.must.matched.length} 個`,
+        `各日 ${result.assignments.filter((a) => typeof a === 'number').length} 個`,
+        `備用地點 ${result.pendingPlaceIndexes.length} 個（離群／離走廊／超預算）`,
+      ].join('；') + '。可再手動調整後套用。',
+    );
+  };
+
+  const toggleMust = (placeIndex: number) => {
+    setMustIndexes((current) => {
+      const next = new Set(current);
+      if (next.has(placeIndex)) next.delete(placeIndex);
+      else next.add(placeIndex);
+      return next;
+    });
   };
 
   const handleApply = () => {
@@ -390,6 +428,11 @@ export function ImportKmlScreen({ trip, onBack, onApplyTrip }: ImportKmlScreenPr
             </Text>
             <View style={styles.bulkRow}>
               <SecondaryButton
+                label="智慧排程"
+                onPress={handleSmartAutoPlan}
+                disabled={phase === 'applying'}
+              />
+              <SecondaryButton
                 label="依時間自動分派"
                 onPress={handleAutoTimePack}
                 disabled={phase === 'applying'}
@@ -398,8 +441,8 @@ export function ImportKmlScreen({ trip, onBack, onApplyTrip }: ImportKmlScreenPr
               <SecondaryButton label="全部捨棄" onPress={handleDiscardAll} />
             </View>
             <Hint>
-              「依時間自動分派」依住宿走廊＋停留啟發式＋交通估算（含 +10% buffer）塞進每日 10
-              小時預算；塞不下的進備用地點，可再手動改。
+              「智慧排程」＝區域群集＋走廊過濾＋必去優先＋時間預算。「依時間自動分派」只做走廊＋時間。點景點旁
+              ★ 標記必去（已選 {mustIndexes.size}）。塞不下的進備用地點，可再手動改。
             </Hint>
             {kmlPlaces.map((place, placeIndex) => {
               const selected = assignments[placeIndex];
@@ -423,11 +466,37 @@ export function ImportKmlScreen({ trip, onBack, onApplyTrip }: ImportKmlScreenPr
                     focused ? { borderColor: accent } : null,
                   ]}
                 >
-                  <Pressable onPress={() => setSelectedPlaceIndex(placeIndex)}>
-                    <Text style={[styles.placeName, { color: nameColor }]}>
-                      {placeIndex + 1}. {place.name}
-                    </Text>
-                  </Pressable>
+                  <View style={styles.placeNameRow}>
+                    <Pressable
+                      style={styles.placeNamePress}
+                      onPress={() => setSelectedPlaceIndex(placeIndex)}
+                    >
+                      <Text style={[styles.placeName, { color: nameColor }]}>
+                        {placeIndex + 1}. {place.name}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        mustIndexes.has(placeIndex) ? '取消必去' : '標記必去'
+                      }
+                      accessibilityState={{ selected: mustIndexes.has(placeIndex) }}
+                      onPress={() => toggleMust(placeIndex)}
+                      style={[
+                        styles.mustChip,
+                        mustIndexes.has(placeIndex) ? styles.mustChipActive : null,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.mustChipLabel,
+                          mustIndexes.has(placeIndex) ? styles.mustChipLabelActive : null,
+                        ]}
+                      >
+                        ★
+                      </Text>
+                    </Pressable>
+                  </View>
                   {existingHint ? (
                     <Text
                       style={[
@@ -597,10 +666,39 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     backgroundColor: colors.surface,
   },
+  placeNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  placeNamePress: {
+    flex: 1,
+  },
   placeName: {
     fontSize: fonts.body,
     fontWeight: '600',
     color: colors.ink,
+  },
+  mustChip: {
+    minWidth: 36,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+  },
+  mustChipActive: {
+    borderColor: colors.blue,
+    backgroundColor: colors.surface,
+  },
+  mustChipLabel: {
+    fontSize: fonts.body,
+    color: colors.muted,
+    fontWeight: '700',
+  },
+  mustChipLabelActive: {
+    color: colors.blue,
   },
   existingHint: {
     fontSize: fonts.caption,

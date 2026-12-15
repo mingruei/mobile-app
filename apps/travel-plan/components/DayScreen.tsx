@@ -36,6 +36,10 @@ import {
   shoppingPlaceRefForStop,
 } from '../utils/shoppingList';
 import {
+  formatDayLoadHint,
+  summarizeDayLoad,
+} from '../utils/dayLoadSummary';
+import {
   buildDayTimeline,
   formatStopDepartureLabel,
   formatStopTimeLabel,
@@ -180,6 +184,10 @@ export function DayScreen({
   }, [stopIdsKey]);
 
   const timeline = useMemo(() => buildDayTimeline(trip, day.id), [trip, day.id]);
+  const dayLoad = useMemo(
+    () => summarizeDayLoad(trip, dayIndex),
+    [trip, dayIndex],
+  );
   const previousLodging = dayIndex > 0 ? trip.days[dayIndex - 1]?.lodgingPlace ?? null : null;
   const canContinuePreviousLodging =
     dayIndex > 0 && dayIndex < trip.days.length - 1 && previousLodging != null;
@@ -507,6 +515,9 @@ export function DayScreen({
             />
           ) : null}
         </View>
+        <Hint>
+          {formatDayLoadHint(dayLoad)}
+        </Hint>
         {showDayMap ? (
           <>
             <Hint>圓點編號＝景點；箭頭依行程順序連接（出發→景點→住宿／航站）。編號與下方時間軸對照。</Hint>

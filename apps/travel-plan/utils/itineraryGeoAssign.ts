@@ -1,7 +1,19 @@
 import type { PlaceRef } from '../types/place';
 import type { Trip } from '../types/trip';
+import {
+  estimateChainLoad,
+  type DriveEstimateParams,
+} from './dayLoadEstimate';
 import { dayEndPlace, dayStartPlace } from './dayItinerary';
-import type { MultiDayItineraryPlan } from './kmlItineraryPlan';
+import {
+  DEFAULT_DAY_BUDGET_MINUTES,
+  DEFAULT_DRIVE_BUFFER_RATIO,
+} from './dayLoadSummary';
+import { estimateDwellsForLabels, heuristicDwellMinutes } from './dwellEstimate';
+import type {
+  MultiDayItineraryPlan,
+  PlaceDayAssignment,
+} from './kmlItineraryPlan';
 import {
   hasConfiguredOutboundFlight,
   resolveOutboundArrivalAirportPlace,
@@ -136,6 +148,7 @@ function corridorScore(
 /**
  * Assign each place to the day whose start→end corridor it fits best,
  * then order stops along that corridor (airport/hotel A → hotel B).
+ * Dwell minutes use label heuristics (not a flat 60).
  */
 export function assignPlacesToDayCorridors(
   trip: Trip,
@@ -147,6 +160,7 @@ export function assignPlacesToDayCorridors(
     return { days: [] };
   }
 
+  const dwells = estimateDwellsForLabels(places.map((p) => p.label));
   const byDay = new Map<number, Array<{ placeIndex: number; t: number }>>();
   for (let i = 0; i < dayCount; i += 1) {
     byDay.set(i, []);
@@ -174,10 +188,213 @@ export function assignPlacesToDayCorridors(
         dayIndex: anchor.dayIndex,
         stops: ordered.map((item) => ({
           placeIndex: item.placeIndex,
-          dwellMinutes: 60,
+          dwellMinutes: dwells.get(item.placeIndex)?.dwellMinutes ?? 60,
           notes: '',
         })),
       };
     }),
   };
+}
+
+export type TimeBudgetAssignOptions = {
+  dayBudgetMinutes?: number;
+  driveEstimate?: DriveEstimateParams;
+  /** Absolute stop ceiling per day (sanity). Default 8. */
+  hardMaxStops?: number;
+  /** Prefer these placeIndexes even if over soft budget. */
+  mustVisitIndexes?: ReadonlySet<number>;
+  /** Max corridor distance (km) before forcing pending. Default unlimited. */
+  maxCorridorKm?: number;
+};
+
+export type TimeBudgetAssignResult = {
+  plan: MultiDayItineraryPlan;
+  /** Per placeIndex: dayIndex | 'pending' */
+  assignments: PlaceDayAssignment[];
+  pendingPlaceIndexes: number[];
+};
+
+function placeLatLng(place: PlaceRef): { latitude: number; longitude: number } {
+  return { latitude: place.latitude, longitude: place.longitude };
+}
+
+function estimateDayLoadForIndexes(
+  trip: Trip,
+  places: readonly PlaceRef[],
+  dayIndex: number,
+  stopIndexes: readonly number[],
+  dwellOf: (placeIndex: number) => number,
+  driveEstimate: DriveEstimateParams,
+): number {
+  const anchors = planningDayAnchors(trip);
+  const anchor = anchors[dayIndex];
+  if (!anchor || !hasCoords(anchor.start) || !hasCoords(anchor.end)) {
+    // Without both anchors, fall back to dwell-only load.
+    return stopIndexes.reduce((sum, idx) => sum + dwellOf(idx), 0);
+  }
+
+  const scored = stopIndexes.map((placeIndex) => {
+    const place = places[placeIndex]!;
+    const { t } = corridorScore(place, anchor.start, anchor.end);
+    return { placeIndex, t };
+  });
+  scored.sort((a, b) => a.t - b.t);
+
+  const points = [placeLatLng(anchor.start)];
+  const dwells = [0];
+  for (const item of scored) {
+    const place = places[item.placeIndex];
+    if (!place || !hasCoords(place)) continue;
+    points.push(placeLatLng(place));
+    dwells.push(dwellOf(item.placeIndex));
+  }
+  points.push(placeLatLng(anchor.end));
+  dwells.push(0);
+  return estimateChainLoad(points, dwells, driveEstimate).dayLoadMinutes;
+}
+
+/**
+ * Corridor-preferring assignment packed by dwell + buffered crow-flight drive.
+ * Overflow (or far-off corridor) goes to pending — not discarded.
+ */
+export function assignPlacesToDaysByTimeBudget(
+  trip: Trip,
+  places: readonly PlaceRef[],
+  options?: TimeBudgetAssignOptions,
+): TimeBudgetAssignResult {
+  const dayBudgetMinutes = options?.dayBudgetMinutes ?? DEFAULT_DAY_BUDGET_MINUTES;
+  const driveEstimate: DriveEstimateParams = {
+    speedKmh: options?.driveEstimate?.speedKmh ?? 40,
+    bufferRatio: options?.driveEstimate?.bufferRatio ?? DEFAULT_DRIVE_BUFFER_RATIO,
+  };
+  const hardMaxStops = options?.hardMaxStops ?? 8;
+  const mustVisitIndexes = options?.mustVisitIndexes ?? new Set<number>();
+  const maxCorridorKm = options?.maxCorridorKm;
+
+  const anchors = planningDayAnchors(trip);
+  const dayCount = anchors.length;
+  const assignments: PlaceDayAssignment[] = places.map(() => 'pending');
+  if (dayCount === 0) {
+    return {
+      plan: { days: [] },
+      assignments,
+      pendingPlaceIndexes: places.map((_, i) => i),
+    };
+  }
+
+  const dwells = estimateDwellsForLabels(places.map((p) => p.label));
+  const dwellOf = (placeIndex: number) =>
+    dwells.get(placeIndex)?.dwellMinutes ?? heuristicDwellMinutes(places[placeIndex]?.label ?? '');
+
+  const dayStops = new Map<number, number[]>();
+  for (let i = 0; i < dayCount; i += 1) dayStops.set(i, []);
+
+  type Scored = { placeIndex: number; dayIndex: number; score: number; t: number };
+  const scored: Scored[] = [];
+  places.forEach((place, placeIndex) => {
+    if (!hasCoords(place)) return;
+    let bestDay = 0;
+    let bestScore = Number.POSITIVE_INFINITY;
+    let bestT = 0.5;
+    for (const anchor of anchors) {
+      const { score, t } = corridorScore(place, anchor.start, anchor.end);
+      if (score < bestScore) {
+        bestScore = score;
+        bestDay = anchor.dayIndex;
+        bestT = t;
+      }
+    }
+    scored.push({ placeIndex, dayIndex: bestDay, score: bestScore, t: bestT });
+  });
+
+  scored.sort((a, b) => {
+    const am = mustVisitIndexes.has(a.placeIndex) ? 0 : 1;
+    const bm = mustVisitIndexes.has(b.placeIndex) ? 0 : 1;
+    if (am !== bm) return am - bm;
+    return a.score - b.score;
+  });
+
+  const canFit = (dayIndex: number, placeIndex: number): { ok: boolean; load: number } => {
+    const current = dayStops.get(dayIndex) ?? [];
+    if (current.length >= hardMaxStops) return { ok: false, load: Infinity };
+    const next = [...current, placeIndex];
+    const load = estimateDayLoadForIndexes(
+      trip,
+      places,
+      dayIndex,
+      next,
+      dwellOf,
+      driveEstimate,
+    );
+    return { ok: load <= dayBudgetMinutes, load };
+  };
+
+  const sameLodgingDays = (dayIndex: number): number[] => {
+    const end = anchors[dayIndex]?.end;
+    if (!end) return [dayIndex];
+    return anchors
+      .filter(
+        (a) =>
+          a.end &&
+          Math.abs(a.end.latitude - end.latitude) < 1e-4 &&
+          Math.abs(a.end.longitude - end.longitude) < 1e-4,
+      )
+      .map((a) => a.dayIndex);
+  };
+
+  for (const item of scored) {
+    if (
+      maxCorridorKm != null &&
+      item.score > maxCorridorKm &&
+      !mustVisitIndexes.has(item.placeIndex)
+    ) {
+      continue; // stays pending
+    }
+
+    let targetDay = item.dayIndex;
+    let fit = canFit(targetDay, item.placeIndex);
+    if (!fit.ok) {
+      const alternates = sameLodgingDays(item.dayIndex)
+        .map((d) => ({ dayIndex: d, fit: canFit(d, item.placeIndex) }))
+        .filter((x) => x.fit.ok)
+        .sort((a, b) => a.fit.load - b.fit.load);
+      if (alternates.length > 0) {
+        targetDay = alternates[0]!.dayIndex;
+        fit = alternates[0]!.fit;
+      } else if (!mustVisitIndexes.has(item.placeIndex)) {
+        continue; // pending
+      }
+      // must-visit may exceed budget
+    }
+
+    dayStops.get(targetDay)!.push(item.placeIndex);
+    assignments[item.placeIndex] = targetDay;
+  }
+
+  const plan: MultiDayItineraryPlan = {
+    days: anchors.map((anchor) => {
+      const indexes = dayStops.get(anchor.dayIndex) ?? [];
+      const ordered = [...indexes]
+        .map((placeIndex) => {
+          const place = places[placeIndex]!;
+          const { t } = corridorScore(place, anchor.start, anchor.end);
+          return { placeIndex, t };
+        })
+        .sort((a, b) => a.t - b.t);
+      return {
+        dayIndex: anchor.dayIndex,
+        stops: ordered.map((item) => ({
+          placeIndex: item.placeIndex,
+          dwellMinutes: dwellOf(item.placeIndex),
+          notes: mustVisitIndexes.has(item.placeIndex) ? 'must-visit' : '',
+        })),
+      };
+    }),
+  };
+
+  const pendingPlaceIndexes = assignments
+    .map((a, i) => (a === 'pending' ? i : -1))
+    .filter((i) => i >= 0);
+
+  return { plan, assignments, pendingPlaceIndexes };
 }

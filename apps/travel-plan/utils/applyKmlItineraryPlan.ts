@@ -66,9 +66,15 @@ export function applyKmlPlaceAssignments(
   trip: Trip,
   places: readonly PlaceRef[],
   assignments: readonly PlaceDayAssignment[],
-  options?: { dwellMinutes?: number },
+  options?: {
+    dwellMinutes?: number;
+    /** Per-place dwell override (e.g. from time-budget auto assign). */
+    dwellMinutesByIndex?: ReadonlyMap<number, number>;
+  },
 ): Trip {
-  const dwellMinutes = options?.dwellMinutes ?? 60;
+  const defaultDwell = options?.dwellMinutes ?? 60;
+  const dwellOf = (placeIndex: number, label: string) =>
+    options?.dwellMinutesByIndex?.get(placeIndex) ?? defaultDwell;
   const travelMode = defaultLegTravelMode(trip);
 
   const days = trip.days.map((day, dayIndex) => {
@@ -84,7 +90,9 @@ export function applyKmlPlaceAssignments(
         ) {
           return null;
         }
-        return createDayStop(place, { dwellMinutes });
+        return createDayStop(place, {
+          dwellMinutes: dwellOf(placeIndex, place.label),
+        });
       })
       .filter((stop): stop is NonNullable<typeof stop> => stop != null);
 
@@ -111,7 +119,9 @@ export function applyKmlPlaceAssignments(
       if (existingPending.some((item) => placesLikelySame(place, item.place))) {
         return null;
       }
-      return createPendingPlaceItem(place, { dwellMinutes });
+      return createPendingPlaceItem(place, {
+        dwellMinutes: dwellOf(placeIndex, place.label),
+      });
     })
     .filter((item): item is NonNullable<typeof item> => item != null);
 

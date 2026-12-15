@@ -36,10 +36,7 @@ export type TranslationDictionary = {
   };
   route: {
     progress: string;
-    kokudoSticker: string;
-    otherRoadSign: string;
-    hokkaidoKokudoSticker: string;
-    hokkaidoKokudoStickerHint: string;
+    kokudoSignSticker: string;
     start: string;
     end: string;
     viaPrefectures: string;
@@ -106,12 +103,8 @@ export type TranslationDictionary = {
     scanSticker: string;
     assignTitle: string;
     assignHint: string;
-    assignHintHokkaido: string;
-    assignHintOther: string;
     unsupported: string;
     routeNumber: string;
-    stickerKind: string;
-    hokkaidoKindUnavailable: string;
     routeNotFound: string;
     enterRouteNumber: string;
     saveSticker: string;

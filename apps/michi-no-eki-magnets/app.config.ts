@@ -12,7 +12,7 @@ const isProductionBuild = process.env.EAS_BUILD_PROFILE === 'production';
 const config: ExpoConfig = {
   name: '日本道之駅磁鐵收集帳',
   slug: 'michi-no-eki-magnets',
-  version: '1.2.0',
+  version: '1.3.0',
   orientation: 'default',
   icon: './assets/icon.png',
   userInterfaceStyle: 'light',
@@ -46,6 +46,9 @@ const config: ExpoConfig = {
         android: {
           compileSdkVersion: 36,
           targetSdkVersion: 36,
+          enableMinifyInReleaseBuilds: true,
+          enableShrinkResourcesInReleaseBuilds: true,
+          enablePngCrunchInReleaseBuilds: true,
         },
         ios: {
           deploymentTarget: '16.4',
@@ -60,6 +63,7 @@ const config: ExpoConfig = {
     './plugins/withAndroidReleaseFileName.js',
     './plugins/withAndroidReleaseSigning.js',
     './plugins/withAndroidPlayMediaCompliance.js',
+    './plugins/withAndroidR8Optimize.js',
     'expo-iap',
   ],
   extra: {
@@ -70,7 +74,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.michinoeki.magnets',
-    buildNumber: '17',
+    buildNumber: '1',
     infoPlist: {
       NSLocationWhenInUseUsageDescription: permissionMessages.location,
       NSLocationAlwaysUsageDescription: permissionMessages.location,
@@ -94,7 +98,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: 'com.michinoeki.magnets',
-    versionCode: 15,
+    versionCode: 13,
     allowBackup: true,
     edgeToEdgeEnabled: true,
     softwareKeyboardLayoutMode: 'resize',

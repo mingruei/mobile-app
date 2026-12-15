@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, initialWindowMetrics } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -18,13 +18,11 @@ import { RouteProgressProvider, useRouteProgress } from './hooks/useRouteProgres
 import { I18nProvider, useI18n } from './i18n';
 import type { HighwayRoute, ProgressFilter } from './types/route';
 import type { CollectibleKind } from './types/routeCollectible';
-import { COLLECTIBLE_PROGRESS_FIELD } from './types/routeCollectible';
+import { CANONICAL_COLLECTIBLE_KIND, COLLECTIBLE_PROGRESS_FIELD } from './types/routeCollectible';
 import { filterRoutes, getAvailablePrefectures } from './utils/filterRoutes';
+import { migrateLegacyCollectiblesAndProgress } from './utils/migrateLegacyCollectibles';
 import { persistUploadImage } from './utils/persistUploadImage';
-import {
-  recognizeRouteNumberFromImage,
-  type StickerOcrKindGuess,
-} from './utils/routeNumberOcr';
+import { recognizeRouteNumberFromImage } from './utils/routeNumberOcr';
 import { saveRouteCollectibleFromUri } from './utils/routeCollectibleStorage';
 import {
   pickCollectibleBySource,
@@ -48,19 +46,24 @@ type DetailUploadPickerState = {
 type StickerAssignState = {
   selections: CollectibleUploadSelection[];
   suggestedRef: number | null;
-  suggestedKind: StickerOcrKindGuess;
   ocrUnsupported: boolean;
 };
 
 const routes = bundledRoutes as HighwayRoute[];
 const knownRouteRefs = new Set(routes.map((route) => route.ref));
-const OCR_UPLOAD_SOURCES: readonly CollectibleUploadSource[] = ['scan', 'gallery', 'camera'];
+const OCR_UPLOAD_SOURCES: readonly CollectibleUploadSource[] = ['scan', 'file', 'gallery'];
 
 function AppContent() {
   const { t, getPrefectureLabel } = useI18n();
-  const { progressMap, markProgressCollected } = useRouteProgress();
+  const { progressMap, markProgressCollected, reloadProgressMap } = useRouteProgress();
   useConditionalPortraitLock();
   const { isWideLayout, masterPaneWidth } = useAdaptiveLayout();
+
+  useEffect(() => {
+    void migrateLegacyCollectiblesAndProgress()
+      .then(() => reloadProgressMap())
+      .catch(() => undefined);
+  }, [reloadProgressMap]);
 
   const [screen, setScreen] = useState<Screen>('browse');
   const [returnScreen, setReturnScreen] = useState<MainScreen>('browse');
@@ -165,14 +168,12 @@ function AppContent() {
         setStickerAssign({
           selections,
           suggestedRef: recognition.suggestedRef,
-          suggestedKind: recognition.suggestedKind,
           ocrUnsupported: !recognition.supported,
         });
       } catch {
         setStickerAssign({
           selections,
           suggestedRef: null,
-          suggestedKind: 'kokudo-sticker',
           ocrUnsupported: false,
         });
         Alert.alert(t('ocr.assignTitle'), t('ocr.failed'));
@@ -190,17 +191,9 @@ function AppContent() {
     }
   };
 
-  const confirmOcrStickerAssign = async (
-    route: HighwayRoute,
-    kind: StickerOcrKindGuess,
-  ) => {
+  const confirmOcrStickerAssign = async (route: HighwayRoute) => {
     if (!stickerAssign) {
       return;
-    }
-
-    let saveKind: StickerOcrKindGuess = kind;
-    if (kind === 'hokkaido-kokudo-sticker' && !route.supportsHokkaidoKokudoSticker) {
-      saveKind = 'kokudo-sticker';
     }
 
     setStickerAssignSaving(true);
@@ -213,13 +206,13 @@ function AppContent() {
         );
         await saveRouteCollectibleFromUri(
           route.id,
-          saveKind,
+          CANONICAL_COLLECTIBLE_KIND,
           persistedUri,
           selection.mimeType,
           { base64Data: selection.base64 },
         );
       }
-      markProgressCollected(route.id, COLLECTIBLE_PROGRESS_FIELD[saveKind]);
+      markProgressCollected(route.id, COLLECTIBLE_PROGRESS_FIELD[CANONICAL_COLLECTIBLE_KIND]);
       setStickerAssign(null);
       openDetail(route, activeMainScreen);
     } catch {
@@ -435,7 +428,6 @@ function AppContent() {
           visible={stickerAssign != null}
           imageUri={stickerAssign?.selections[0]?.uri ?? null}
           suggestedRef={stickerAssign?.suggestedRef ?? null}
-          suggestedKind={stickerAssign?.suggestedKind ?? 'kokudo-sticker'}
           routes={routes}
           saving={stickerAssignSaving}
           ocrUnsupported={stickerAssign?.ocrUnsupported ?? false}
@@ -444,8 +436,8 @@ function AppContent() {
               setStickerAssign(null);
             }
           }}
-          onConfirm={(route, kind) => {
-            void confirmOcrStickerAssign(route, kind);
+          onConfirm={(route) => {
+            void confirmOcrStickerAssign(route);
           }}
         />
       </View>

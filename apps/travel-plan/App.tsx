@@ -7,7 +7,7 @@ import { SafeAreaProvider, SafeAreaView, initialWindowMetrics } from 'react-nati
 
 import { DayScreen } from './components/DayScreen';
 import { FlightFormScreen } from './components/FlightFormScreen';
-import { ImportKmlScreen } from './components/ImportKmlScreen';
+import { ImportPlacesScreen } from './components/ImportPlacesScreen';
 import { RentalFormScreen } from './components/RentalFormScreen';
 import { PreTripChecklistScreen } from './components/PreTripChecklistScreen';
 import { PrivateDocumentsScreen } from './components/PrivateDocumentsScreen';
@@ -138,7 +138,7 @@ function TravelPlanApp() {
     app.screen.name === 'flight' ||
     app.screen.name === 'rental' ||
     app.screen.name === 'day' ||
-    app.screen.name === 'importKml' ||
+    app.screen.name === 'importPlaces' ||
     app.screen.name === 'returnFlight' ||
     app.screen.name === 'transferFromAirport';
 
@@ -260,12 +260,22 @@ function TravelPlanApp() {
         onOpenRental={() => app.setScreen({ name: 'rental', tripId: trip.id })}
         onOpenDay={(dayId) => app.setScreen({ name: 'day', tripId: trip.id, dayId })}
         onAddDay={() => void app.addDay(trip.id)}
-        onOpenImportKml={() => app.setScreen({ name: 'importKml', tripId: trip.id })}
         onRemovePendingPlace={(pendingId) =>
           void app.removePendingPlace(trip.id, pendingId)
         }
         onMovePendingPlaceToDay={(pendingId, dayId) =>
           void app.movePendingPlaceToDay(trip.id, pendingId, dayId)
+        }
+        onOpenImportPlaces={(places, listName) =>
+          app.setScreen({
+            name: 'importPlaces',
+            tripId: trip.id,
+            places,
+            listName,
+          })
+        }
+        onAddPendingPlace={(place, options) =>
+          app.addPendingPlace(trip.id, place, options).then(() => undefined)
         }
         onOpenReturnFlight={() => app.setScreen({ name: 'returnFlight', tripId: trip.id })}
         onOpenTransferFromAirport={() =>
@@ -361,11 +371,18 @@ function TravelPlanApp() {
         onSave={(value) => void app.saveRental(trip.id, value)}
       />
     );
-  } else if (app.ready && app.screen.name === 'importKml' && app.selectedTrip) {
+  } else if (
+    app.ready &&
+    app.screen.name === 'importPlaces' &&
+    app.selectedTrip
+  ) {
     const trip = app.selectedTrip;
+    const importScreen = app.screen;
     overlay = (
-      <ImportKmlScreen
+      <ImportPlacesScreen
         trip={trip}
+        places={importScreen.places}
+        listName={importScreen.listName}
         onBack={() => app.setScreen({ name: 'tripEdit', tripId: trip.id })}
         onApplyTrip={async (nextTrip) => {
           await app.replaceTrip(nextTrip);
@@ -503,6 +520,14 @@ function TravelPlanApp() {
                 onDocumentsChanged={() => setSharedDocsRevision((n) => n + 1)}
                 onOpenTrip={(tripId) => app.setScreen({ name: 'trip', tripId })}
                 onOpenTripEdit={(tripId) => app.setScreen({ name: 'tripEdit', tripId })}
+                onOpenImportPlaces={(tripId, places, listName) =>
+                  app.setScreen({
+                    name: 'importPlaces',
+                    tripId,
+                    places,
+                    listName,
+                  })
+                }
                 onSaveVisaChecklist={(tripId, checklist) =>
                   app.saveTripChecklist(tripId, checklist)
                 }

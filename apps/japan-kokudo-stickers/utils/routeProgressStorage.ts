@@ -13,6 +13,19 @@ function getProgressFile(): File {
   return new File(Paths.document, PROGRESS_FILE_NAME);
 }
 
+function parseTimestamp(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return 0;
+}
+
 function normalizeEntry(value: unknown): RouteProgressEntry | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
@@ -24,20 +37,23 @@ function normalizeEntry(value: unknown): RouteProgressEntry | null {
       ? (raw.updatedAt as Record<string, unknown>)
       : {};
 
-  // Legacy `driven` is intentionally dropped and no longer persisted.
-  const entry: RouteProgressEntry = {
-    kokudoSticker: Boolean(raw.kokudoSticker),
-    otherRoadSign: Boolean(raw.otherRoadSign),
-    hokkaidoKokudoSticker: Boolean(raw.hokkaidoKokudoSticker ?? raw.countrySignMagnet),
+  // Legacy three-kind progress collapses into one collected flag.
+  const collected = Boolean(
+    raw.kokudoSticker || raw.otherRoadSign || raw.hokkaidoKokudoSticker || raw.countrySignMagnet,
+  );
+  const updatedAt = Math.max(
+    parseTimestamp(updatedAtRaw.kokudoSticker),
+    parseTimestamp(updatedAtRaw.otherRoadSign),
+    parseTimestamp(updatedAtRaw.hokkaidoKokudoSticker),
+    parseTimestamp(updatedAtRaw.countrySignMagnet),
+  );
+
+  return {
+    kokudoSticker: collected,
     updatedAt: {
-      kokudoSticker: Number(updatedAtRaw.kokudoSticker) || 0,
-      otherRoadSign: Number(updatedAtRaw.otherRoadSign) || 0,
-      hokkaidoKokudoSticker:
-        Number(updatedAtRaw.hokkaidoKokudoSticker ?? updatedAtRaw.countrySignMagnet) || 0,
+      kokudoSticker: collected ? updatedAt || Date.now() : 0,
     },
   };
-
-  return entry;
 }
 
 export function normalizeProgressMap(value: unknown): RouteProgressMap {

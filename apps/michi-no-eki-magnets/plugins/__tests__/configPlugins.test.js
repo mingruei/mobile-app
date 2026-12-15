@@ -60,6 +60,7 @@ const {
 } = require('@expo/config-plugins');
 const permissionMessages = require('../permissionMessages');
 const withAndroidPlayMediaCompliance = require('../withAndroidPlayMediaCompliance');
+const withAndroidR8Optimize = require('../withAndroidR8Optimize');
 const withAndroidReleaseFileName = require('../withAndroidReleaseFileName');
 const withAndroidReleaseSigning = require('../withAndroidReleaseSigning');
 const withFmtXcode26Fix = require('../withFmtXcode26Fix');
@@ -283,6 +284,9 @@ describe('withAndroidReleaseSigning', () => {
     expect(result.modResults.contents).toContain(
       'signingConfig = signingConfigs.findByName("release") ?: signingConfigs.debug',
     );
+    expect(result.modResults.contents).toContain(
+      'if (japanCastlesKeystorePropertiesFile.exists())',
+    );
   });
 
   it('rewrites release signing when Expo uses assignment syntax', () => {
@@ -345,6 +349,28 @@ ${marked}`,
     expect(dedupeResult.modResults.contents).toContain(
       '// @generated begin android-release-signing-from-keystore-properties',
     );
+  });
+});
+
+describe('withAndroidR8Optimize', () => {
+  it('switches release ProGuard defaults to the optimize profile', () => {
+    withAndroidR8Optimize({ name: 'test', slug: 'test' });
+    const callback = withAppBuildGradle.mock.calls.at(-1)[1];
+    const result = callback({
+      modResults: {
+        language: 'groovy',
+        contents: `android {
+    buildTypes {
+        release {
+            proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
+        }
+    }
+}`,
+      },
+    });
+
+    expect(result.modResults.contents).toContain('proguard-android-optimize.txt');
+    expect(result.modResults.contents).not.toContain('proguard-android.txt");');
   });
 });
 

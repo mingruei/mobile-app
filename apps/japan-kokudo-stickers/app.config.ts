@@ -63,7 +63,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.invisibleworkshop.japankokudo',
-    buildNumber: '5',
+    buildNumber: '7',
     appleTeamId: 'VHX5NF3JWK',
     infoPlist: {
       CFBundleDisplayName: '日本國道貼紙收集帳',

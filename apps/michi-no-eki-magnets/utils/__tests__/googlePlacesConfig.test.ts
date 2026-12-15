@@ -1,34 +1,37 @@
-import { getGooglePlacesApiKey, isGooglePlacesConfigured } from '../googlePlacesConfig';
+import {
+  getGooglePlacesApiKey,
+  isGooglePlacesConfigured,
+  setGooglePlacesApiKeyCache,
+} from '../googlePlacesConfig';
 
 describe('googlePlacesConfig', () => {
-  const original = process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY;
-
   afterEach(() => {
-    if (original === undefined) {
-      delete process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY;
-    } else {
-      process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY = original;
-    }
+    setGooglePlacesApiKeyCache(null);
   });
 
-  it('returns null and unconfigured when the env key is missing', () => {
-    delete process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY;
-
+  it('starts unconfigured without a cached key', () => {
+    setGooglePlacesApiKeyCache(null);
     expect(getGooglePlacesApiKey()).toBeNull();
     expect(isGooglePlacesConfigured()).toBe(false);
   });
 
-  it('trims and returns a configured API key', () => {
-    process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY = '  test-key  ';
-
+  it('exposes a trimmed cached key', () => {
+    setGooglePlacesApiKeyCache('  test-key  ');
     expect(getGooglePlacesApiKey()).toBe('test-key');
     expect(isGooglePlacesConfigured()).toBe(true);
   });
 
-  it('treats blank keys as missing', () => {
-    process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY = '   ';
-
+  it('treats blank cache values as unconfigured', () => {
+    setGooglePlacesApiKeyCache('   ');
     expect(getGooglePlacesApiKey()).toBeNull();
     expect(isGooglePlacesConfigured()).toBe(false);
+  });
+
+  it('does not read EXPO_PUBLIC_GOOGLE_PLACES_API_KEY from env', () => {
+    process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY = 'env-key';
+    setGooglePlacesApiKeyCache(null);
+    expect(getGooglePlacesApiKey()).toBeNull();
+    expect(isGooglePlacesConfigured()).toBe(false);
+    delete process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY;
   });
 });

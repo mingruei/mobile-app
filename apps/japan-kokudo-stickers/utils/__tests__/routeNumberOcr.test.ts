@@ -1,9 +1,6 @@
 import {
   analyzeStickerOcrLines,
-  detectHokkaidoKokudoStickerSignals,
   extractRouteNumberCandidates,
-  guessStickerKind,
-  isLikelyHokkaidoKokudoSticker,
   normalizeOcrText,
   pickBestRouteNumber,
 } from '../routeNumberOcr';
@@ -32,37 +29,19 @@ describe('routeNumberOcr', () => {
     expect(pickBestRouteNumber(['Route Log', '国道帳'], known)).toBeNull();
   });
 
-  it('classifies V-Country as kokudo-sticker (国道 + ROUTE)', () => {
-    const lines = ['国道', '40', 'ROUTE'];
-    expect(guessStickerKind(lines)).toBe('kokudo-sticker');
-    expect(analyzeStickerOcrLines(lines, known)).toMatchObject({
+  it('suggests route numbers without distinguishing sticker kinds', () => {
+    expect(analyzeStickerOcrLines(['国道', '40', 'ROUTE'], known)).toEqual({
+      lines: ['国道', '40', 'ROUTE'],
       suggestedRef: 40,
-      suggestedKind: 'kokudo-sticker',
     });
-  });
-
-  it('classifies Hokkaido sheets from label + dual numbers', () => {
-    const lines = ['国道', '231', 'ROUTE', '北海道国道ステッカー', 'ROUTE', '231', 'HOKKAIDO'];
-    expect(isLikelyHokkaidoKokudoSticker(lines)).toBe(true);
-    expect(detectHokkaidoKokudoStickerSignals(lines)).toEqual(
-      expect.arrayContaining(['hokkaido-sticker-label', 'hokkaido-english', 'duplicate-route-number']),
-    );
-    expect(analyzeStickerOcrLines(lines, known)).toMatchObject({
-      suggestedRef: 231,
-      suggestedKind: 'hokkaido-kokudo-sticker',
-    });
-  });
-
-  it('classifies roadside-station shields as other-road-sign', () => {
-    const lines = ['ROUTE', '40', 'ROADSIDE STASION TESHIO'];
-    expect(guessStickerKind(lines)).toBe('other-road-sign');
-    expect(analyzeStickerOcrLines(lines, known)).toMatchObject({
-      suggestedRef: 40,
-      suggestedKind: 'other-road-sign',
-    });
-  });
-
-  it('treats ROUTE-only shields without 国道 as other-road-sign', () => {
-    expect(guessStickerKind(['ROUTE', '12', 'SOME PLACE'])).toBe('other-road-sign');
+    expect(
+      analyzeStickerOcrLines(
+        ['国道', '231', 'ROUTE', '北海道国道ステッカー', 'HOKKAIDO'],
+        known,
+      ).suggestedRef,
+    ).toBe(231);
+    expect(
+      analyzeStickerOcrLines(['ROUTE', '40', 'ROADSIDE STASION TESHIO'], known).suggestedRef,
+    ).toBe(40);
   });
 });

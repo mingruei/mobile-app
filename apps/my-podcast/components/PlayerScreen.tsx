@@ -19,6 +19,8 @@ type Props = {
   onToggle: () => void;
   onSeekBy: (deltaMillis: number) => void;
   onSeekToRatio: (ratio: number) => void;
+  onNext: () => void;
+  canNext: boolean;
   onRemoveDownload: () => void;
   onSendToWatch: () => void;
   watchSending: boolean;
@@ -38,6 +40,8 @@ export function PlayerScreen({
   onToggle,
   onSeekBy,
   onSeekToRatio,
+  onNext,
+  canNext,
   onRemoveDownload,
   onSendToWatch,
   watchSending,
@@ -93,6 +97,12 @@ export function PlayerScreen({
           <BigButton label="倒回 15 秒" onPress={() => onSeekBy(-15000)} color={colors.ink} disabled={downloading} />
           <BigButton label={playLabel} onPress={onToggle} disabled={downloading} />
           <BigButton label="前進 30 秒" onPress={() => onSeekBy(30000)} color={colors.ink} disabled={downloading} />
+          <BigButton
+            label="下一集"
+            onPress={onNext}
+            color={colors.ink}
+            disabled={downloading || !canNext}
+          />
         </View>
 
         {onDevice ? (

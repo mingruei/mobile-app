@@ -2,9 +2,9 @@ import config from '../app.config';
 
 describe('app.config', () => {
   it('defines user-facing and Android version metadata', () => {
-    expect(config.version).toBe('1.2.0');
-    expect(config.ios?.buildNumber).toBe('17');
-    expect(config.android?.versionCode).toBe(15);
+    expect(config.version).toBe('1.3.0');
+    expect(config.ios?.buildNumber).toBe('1');
+    expect(config.android?.versionCode).toBe(1);
   });
 
   it('blocks broad Android media storage permissions for Play policy compliance', () => {
@@ -64,6 +64,13 @@ describe('app.config', () => {
     expect(pluginIds).toContain('./plugins/withHermesDsym.js');
     expect(pluginIds).toContain('./plugins/withAndroidReleaseSigning.js');
     expect(pluginIds).toContain('./plugins/withAndroidPlayMediaCompliance.js');
+    expect(pluginIds).toContain('./plugins/withAndroidR8Optimize.js');
     expect(pluginIds).toContain('expo-location');
+
+    const buildProperties = plugins.find(
+      (plugin) => Array.isArray(plugin) && plugin[0] === 'expo-build-properties',
+    ) as [string, { android?: Record<string, unknown> }] | undefined;
+    expect(buildProperties?.[1]?.android?.enableMinifyInReleaseBuilds).toBe(true);
+    expect(buildProperties?.[1]?.android?.enableShrinkResourcesInReleaseBuilds).toBe(true);
   });
 });

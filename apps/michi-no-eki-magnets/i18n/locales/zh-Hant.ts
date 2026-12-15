@@ -130,6 +130,20 @@ export const zhHant: TranslationDictionary = {
     feedbackHint:
       '若發現道之駅資料有誤，或對本 App 有任何建議，歡迎來信告知開發者。',
     feedbackUnavailable: '無法開啟郵件 App，請在「郵件」設定帳號後再試，或手動複製上方信箱地址。',
+    googlePlacesApiKey: 'Google Places／Routes API Key',
+    googlePlacesApiKeyHint:
+      '路線規劃的地點搜尋與開車路線計算需要你自己的 Google API Key。金鑰只保存在本機，不會上傳。',
+    googlePlacesApiKeyPlaceholder: '貼上 Google API Key',
+    googlePlacesApiKeySave: '儲存金鑰',
+    googlePlacesApiKeyClear: '清除金鑰',
+    googlePlacesApiKeySaved: '已儲存 API Key。',
+    googlePlacesApiKeyCleared: '已清除 API Key。',
+    googlePlacesApiKeyConfigured: '狀態：已設定',
+    googlePlacesApiKeyMissing: '狀態：尚未設定（路線規劃無法搜尋地點）',
+    googlePlacesApiKeyHowToTitle: '如何申請 API Key',
+    googlePlacesApiKeyHowTo:
+      '1. 開啟 Google Cloud Console 並登入 Google 帳號。\n2. 建立新專案，或選擇既有專案。\n3. 啟用「Places API (New)」與「Routes API」。\n4. 建立憑證 → API 金鑰；建議限制僅允許上述 API，並依需要加上 App／IP 限制。\n5. 將金鑰貼到上方欄位後按「儲存金鑰」。\n\n注意：Google 可能依用量收費；請在 Console 設定預算提醒。',
+    googlePlacesApiKeyOpenConsole: '開啟 Google Cloud Console',
   },
   filter: {
     region: '地方',
@@ -194,7 +208,7 @@ export const zhHant: TranslationDictionary = {
     clearPlace: '清除',
     noSuggestions: '找不到相符地點，請換個關鍵字試試。',
     googleAttribution: 'Powered by Google',
-    apiKeyMissing: '尚未設定 Google Places API Key。請在 .env 加入 EXPO_PUBLIC_GOOGLE_PLACES_API_KEY 後重新啟動 App。',
+    apiKeyMissing: '尚未設定 Google Places API Key。請到「設定」貼上你申請的金鑰後再試。',
     selectedTitle: '已選地點',
     selectedOrigin: '起點：{{label}}',
     selectedDestination: '終點：{{label}}',
@@ -221,7 +235,7 @@ export const zhHant: TranslationDictionary = {
     mapsWaypointCount: '將以 {{count}} 個途經點開啟地圖（最多 9 站）',
     openInMaps: '在地圖上開啟路線',
     routeNote:
-      '路線由 Google Routes API 計算；地圖導航最多帶入 9 個途經點。API 與 Places 共用 EXPO_PUBLIC_GOOGLE_PLACES_API_KEY。',
+      '路線由 Google Routes API 計算；地圖導航最多帶入 9 個途經點。Places 與 Routes 共用你在「設定」中輸入的 API Key。',
   },
   station: {
     access: '交通方式',

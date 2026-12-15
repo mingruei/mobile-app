@@ -50,11 +50,13 @@ def japanCastlesResolveReleaseKeystoreFile = {
 // @generated end ${MARKER}
 `;
 
+// Only register a release signingConfig when keystore.properties exists.
+// An empty `release {}` still makes findByName("release") succeed, and
+// BundleTool then NPEs in :app:signReleaseBundle.
 const RELEASE_SIGNING_CONFIG_BLOCK = `
-        release {
-            def japanCastlesStore = japanCastlesResolveReleaseKeystoreFile()
-            if (japanCastlesStore != null) {
-                storeFile japanCastlesStore
+        if (japanCastlesKeystorePropertiesFile.exists()) {
+            release {
+                storeFile japanCastlesResolveReleaseKeystoreFile()
                 storePassword japanCastlesKeystoreProperties["storePassword"]
                 keyAlias japanCastlesKeystoreProperties["keyAlias"]
                 keyPassword japanCastlesKeystoreProperties["keyPassword"]

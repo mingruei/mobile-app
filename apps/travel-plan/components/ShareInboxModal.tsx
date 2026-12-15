@@ -16,7 +16,8 @@ import type { Trip } from '../types/trip';
 import { colors, fonts } from '../theme';
 import {
   isGoogleMapsPlaceShare,
-  resolveGoogleMapsShareToPlace,
+  isMapsListImport,
+  resolveGoogleMapsShareToPlaces,
 } from '../utils/googleMapsSharePlace';
 import { attachShareFileToVisaChecklist } from '../utils/preTripChecklistStorage';
 import type { IncomingSharePayload } from '../utils/tripSharedDocumentsStorage';
@@ -33,7 +34,7 @@ type ShareInboxModalProps = {
   onSaved: (
     tripId: string,
     count: number,
-    kind: 'attachment' | 'visa' | 'pendingPlace',
+    kind: 'attachment' | 'visa' | 'pendingPlace' | 'importPlaces',
   ) => void;
   onSaveVisaChecklist: (
     tripId: string,
@@ -44,6 +45,12 @@ type ShareInboxModalProps = {
     place: PlaceRef,
     options?: { notes?: string },
   ) => Promise<void>;
+  /** Open day-assignment UI for a Google Maps shared list. */
+  onOpenImportPlaces: (
+    tripId: string,
+    places: PlaceRef[],
+    listName?: string | null,
+  ) => void;
 };
 
 type SlotOption = {
@@ -98,16 +105,16 @@ function buildDestOptions(
 ): DestOption[] {
   if (!trip) return [];
 
-  const pendingOption: PendingPlaceOption = {
-    key: 'pendingPlace',
-    kind: 'pendingPlace',
-    label: '？ 備用地點',
-    hint: '加入行程編輯頁的備用地點清單，之後再排到某一天',
-  };
-
-  // Google Maps 地點分享：預設只進備用地點，不走附檔。
+  // Google Maps 分享：清單進指定日畫面；單一地點進備用地點。不走附檔。
   if (mapsPlaceShare) {
-    return [pendingOption];
+    return [
+      {
+        key: 'pendingPlace',
+        kind: 'pendingPlace',
+        label: '整理到行程',
+        hint: '清單：指定各日／備用地點／捨棄；單一地點：加入備用地點',
+      },
+    ];
   }
 
   const lodgingOptions: SlotOption[] = trip.days
@@ -175,6 +182,7 @@ export function ShareInboxModal({
   onSaved,
   onSaveVisaChecklist,
   onSavePendingPlace,
+  onOpenImportPlaces,
 }: ShareInboxModalProps) {
   const sortedTrips = useMemo(
     () => [...trips].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
@@ -226,7 +234,20 @@ export function ShareInboxModal({
       setBusy(true);
       try {
         if (dest.kind === 'pendingPlace') {
-          const place = await resolveGoogleMapsShareToPlace(payload);
+          const resolved = await resolveGoogleMapsShareToPlaces(payload);
+          if (isMapsListImport(resolved)) {
+            onOpenImportPlaces(
+              selectedTripId,
+              resolved.places,
+              resolved.listName ?? (caption.trim() || null),
+            );
+            onSaved(selectedTripId, resolved.places.length, 'importPlaces');
+            return;
+          }
+          const place = resolved.places[0];
+          if (!place) {
+            throw new Error('無法從 Google Maps 分享解析地點');
+          }
           await onSavePendingPlace(selectedTripId, place, {
             notes: caption.trim() || undefined,
           });
@@ -272,7 +293,7 @@ export function ShareInboxModal({
         <Text style={styles.summary}>{summary}</Text>
         <Text style={styles.hint}>
           {mapsPlaceShare
-            ? '偵測到 Google Maps 地點連結，將加入所選行程的「？ 備用地點」清單。'
+            ? '偵測到 Google Maps 連結。景點清單會開啟指定日／備用地點／捨棄畫面；單一地點則加入備用地點。'
             : '可從截圖、照片、郵件或檔案分享進來。先填說明、選行程，再選要掛到哪個區塊。'}
         </Text>
 

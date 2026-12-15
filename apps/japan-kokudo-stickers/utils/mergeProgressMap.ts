@@ -2,7 +2,6 @@ import {
   EMPTY_ROUTE_PROGRESS_ENTRY,
   ROUTE_PROGRESS_FIELDS,
   type RouteProgressEntry,
-  type RouteProgressField,
   type RouteProgressMap,
 } from '../types/routeProgress';
 
@@ -38,50 +37,37 @@ function parseTimestamp(value: unknown): number | null {
   return null;
 }
 
-function normalizeUpdatedAt(
-  raw: unknown,
-  fallbackTimestamp: number,
-): Record<RouteProgressField, number> {
-  const updatedAt = { ...EMPTY_ROUTE_PROGRESS_ENTRY.updatedAt };
-
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return ROUTE_PROGRESS_FIELDS.reduce(
-      (acc, field) => {
-        acc[field] = fallbackTimestamp;
-        return acc;
-      },
-      { ...updatedAt },
-    );
-  }
-
-  const source = raw as Partial<Record<RouteProgressField | 'countrySignMagnet', unknown>>;
-  for (const field of ROUTE_PROGRESS_FIELDS) {
-    const legacy =
-      field === 'hokkaidoKokudoSticker' ? source.countrySignMagnet : undefined;
-    updatedAt[field] = parseTimestamp(source[field] ?? legacy) ?? fallbackTimestamp;
-  }
-
-  return updatedAt;
-}
-
 function normalizeProgressEntry(value: unknown, fallbackTimestamp = 0): RouteProgressEntry | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
   }
 
   const entry = value as Record<string, unknown>;
-  const hasExplicitTimestamps =
-    entry.updatedAt != null || entry._t != null || entry.updated_at != null;
-  const timestampSource = entry.updatedAt ?? entry._t ?? entry.updated_at;
-  const entryFallback = hasExplicitTimestamps ? 0 : fallbackTimestamp;
+  const updatedAtRaw =
+    entry.updatedAt && typeof entry.updatedAt === 'object' && !Array.isArray(entry.updatedAt)
+      ? (entry.updatedAt as Record<string, unknown>)
+      : entry._t && typeof entry._t === 'object' && !Array.isArray(entry._t)
+        ? (entry._t as Record<string, unknown>)
+        : entry.updated_at && typeof entry.updated_at === 'object' && !Array.isArray(entry.updated_at)
+          ? (entry.updated_at as Record<string, unknown>)
+          : {};
+
+  const collected = parseProgressBoolean(
+    entry.kokudoSticker || entry.otherRoadSign || entry.hokkaidoKokudoSticker || entry.countrySignMagnet,
+  );
+  const updatedAt = Math.max(
+    parseTimestamp(updatedAtRaw.kokudoSticker) ?? 0,
+    parseTimestamp(updatedAtRaw.otherRoadSign) ?? 0,
+    parseTimestamp(updatedAtRaw.hokkaidoKokudoSticker) ?? 0,
+    parseTimestamp(updatedAtRaw.countrySignMagnet) ?? 0,
+    collected ? fallbackTimestamp : 0,
+  );
 
   return {
-    kokudoSticker: parseProgressBoolean(entry.kokudoSticker),
-    otherRoadSign: parseProgressBoolean(entry.otherRoadSign),
-    hokkaidoKokudoSticker: parseProgressBoolean(
-      entry.hokkaidoKokudoSticker ?? entry.countrySignMagnet,
-    ),
-    updatedAt: normalizeUpdatedAt(timestampSource, entryFallback),
+    kokudoSticker: collected,
+    updatedAt: {
+      kokudoSticker: collected ? updatedAt || fallbackTimestamp || Date.now() : 0,
+    },
   };
 }
 
@@ -111,26 +97,25 @@ function mergeProgressEntry(
   left: RouteProgressEntry,
   right: RouteProgressEntry,
 ): RouteProgressEntry {
-  const merged: RouteProgressEntry = {
-    ...EMPTY_ROUTE_PROGRESS_ENTRY,
-    updatedAt: { ...EMPTY_ROUTE_PROGRESS_ENTRY.updatedAt },
-  };
+  const leftTs = left.updatedAt.kokudoSticker;
+  const rightTs = right.updatedAt.kokudoSticker;
 
-  for (const field of ROUTE_PROGRESS_FIELDS) {
-    const leftTimestamp = left.updatedAt[field];
-    const rightTimestamp = right.updatedAt[field];
-
-    if (leftTimestamp > rightTimestamp) {
-      merged[field] = left[field];
-      merged.updatedAt[field] = leftTimestamp;
-      continue;
-    }
-
-    merged[field] = right[field];
-    merged.updatedAt[field] = rightTimestamp;
+  if (leftTs > rightTs) {
+    return left;
+  }
+  if (rightTs > leftTs) {
+    return right;
   }
 
-  return merged;
+  // Same timestamp: collected wins if either side has it.
+  if (left.kokudoSticker || right.kokudoSticker) {
+    return {
+      kokudoSticker: true,
+      updatedAt: { kokudoSticker: Math.max(leftTs, rightTs) || Date.now() },
+    };
+  }
+
+  return EMPTY_ROUTE_PROGRESS_ENTRY;
 }
 
 /** Last-write-wins merge per field using updatedAt timestamps. */
@@ -173,11 +158,15 @@ export function serializeProgressMap(map: RouteProgressMap): Record<string, unkn
   for (const [routeId, entry] of Object.entries(map)) {
     serialized[routeId] = {
       kokudoSticker: entry.kokudoSticker,
-      otherRoadSign: entry.otherRoadSign,
-      hokkaidoKokudoSticker: entry.hokkaidoKokudoSticker,
       updatedAt: entry.updatedAt,
     };
   }
 
   return serialized;
+}
+
+export function hasExportableProgress(progressMap: RouteProgressMap): boolean {
+  return Object.values(progressMap).some((entry) =>
+    ROUTE_PROGRESS_FIELDS.some((field) => entry[field]),
+  );
 }

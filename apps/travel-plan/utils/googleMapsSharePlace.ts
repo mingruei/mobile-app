@@ -10,6 +10,25 @@ import { isGooglePlacesConfigured } from './googlePlacesConfig';
 const URL_IN_TEXT =
   /https?:\/\/[^\s<>"']+|geo:-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?[^\s]*/gi;
 
+/** Minimal UA: browser UAs make maps.app.goo.gl serve a JS interstitial instead of 302. */
+const SHORTLINK_USER_AGENT = 'Mozilla/5.0';
+const BROWSER_USER_AGENT =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+export type ResolvedMapsShare = {
+  places: PlaceRef[];
+  /** Present when the share resolved as a Google Maps saved/shared list. */
+  listName?: string | null;
+};
+
+/** True when the share should open the day-assignment UI (not one-tap 備用地點). */
+export function isMapsListImport(resolved: ResolvedMapsShare): boolean {
+  if (resolved.listName != null && resolved.listName.trim().length > 0) {
+    return resolved.places.length > 0;
+  }
+  return resolved.places.length > 1;
+}
+
 function isGoogleMapsUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return false;
@@ -65,11 +84,29 @@ export function isGoogleMapsPlaceShare(payload: IncomingSharePayload | null): bo
   return extractShareCandidateUrls(payload).length > 0;
 }
 
+type FetchedMapsPage = {
+  url: string;
+  html: string;
+};
+
+async function fetchMapsPage(url: string): Promise<FetchedMapsPage> {
+  const isShort = /maps\.app\.goo\.gl|goo\.gl\/maps/i.test(url);
+  const response = await fetch(url, {
+    method: 'GET',
+    redirect: 'follow',
+    headers: {
+      'User-Agent': isShort ? SHORTLINK_USER_AGENT : BROWSER_USER_AGENT,
+    },
+  });
+  const html = await response.text();
+  return { url: response.url || url, html };
+}
+
 async function expandShortMapsUrl(url: string): Promise<string> {
   if (!/maps\.app\.goo\.gl|goo\.gl\/maps/i.test(url)) return url;
   try {
-    const response = await fetch(url, { method: 'GET', redirect: 'follow' });
-    if (response.url) return response.url;
+    const page = await fetchMapsPage(url);
+    if (page.url) return page.url;
   } catch {
     // Keep original short URL.
   }
@@ -150,11 +187,12 @@ function syntheticPlaceRef(
   label: string,
   latitude: number,
   longitude: number,
+  formattedAddress?: string | null,
 ): PlaceRef {
   return {
     placeId: `maps-share:${latitude.toFixed(6)},${longitude.toFixed(6)}`,
     label,
-    formattedAddress: null,
+    formattedAddress: formattedAddress ?? null,
     latitude,
     longitude,
   };
@@ -179,21 +217,210 @@ async function refinePlaceWithAutocomplete(
   }
 }
 
-/**
- * Resolve a Google Maps share payload into a PlaceRef for 備用地點.
- */
-export async function resolveGoogleMapsShareToPlace(
-  payload: IncomingSharePayload,
-): Promise<PlaceRef> {
-  const candidates = extractShareCandidateUrls(payload);
-  if (candidates.length === 0) {
-    throw new Error('分享內容不是 Google Maps 地點連結');
+function extractListId(source: string): string | null {
+  const fromPath = source.match(/\/placelists\/list\/(-?[\w-]+)/i);
+  if (fromPath?.[1]) return fromPath[1];
+  const fromData = source.match(/!2s(-?[\w-]{8,})!/);
+  if (fromData?.[1]) return fromData[1];
+  const fromQuery = source.match(/[?&](?:mid|list)=(-?[\w-]+)/i);
+  if (fromQuery?.[1]) return fromQuery[1];
+  return null;
+}
+
+function extractListToken(source: string): string | null {
+  const encoded = source.match(/token%3D([\w-]+)/i);
+  if (encoded?.[1]) return encoded[1];
+  const plain = source.match(/[?&]token=([\w-]+)/i);
+  if (plain?.[1]) return plain[1];
+  return null;
+}
+
+/** Prefer the preload getlist URL embedded in the list HTML page. */
+export function extractGetlistUrlFromHtml(pageHtml: string): string | null {
+  const match = pageHtml.match(/href="([^"]*entitylist\/getlist[^"]*)"/i);
+  if (!match?.[1]) return null;
+  let rawUrl = match[1]
+    .replace(/&amp;/g, '&')
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"');
+  if (rawUrl.startsWith('/')) {
+    rawUrl = `https://www.google.com${rawUrl}`;
+  }
+  return rawUrl;
+}
+
+function buildGetlistUrl(listId: string, token: string | null): string {
+  const listPageUrl = token
+    ? `https://www.google.com/maps/placelists/list/${listId}?token=${token}`
+    : `https://www.google.com/maps/placelists/list/${listId}`;
+  // Session id is not strictly validated; a random value is enough.
+  // Shape mirrors the Maps list page request (list id lives in !13s page URL).
+  const session = `triplo${Date.now().toString(36)}`;
+  const pb =
+    `!2e2!3e2!4i500!6m3!1s${session}!15i204459!28e2` +
+    `!13s${encodeURIComponent(listPageUrl)}!16b1`;
+  const qs = new URLSearchParams({ authuser: '0', hl: 'zh-TW', gl: 'tw' });
+  return `https://www.google.com/maps/preview/entitylist/getlist?${qs.toString()}&pb=${pb}`;
+}
+
+/** Strip Google XSSI prefix `)]}'` before JSON.parse. */
+export function stripGoogleXssi(raw: string): string {
+  let i = 0;
+  while (i < raw.length && ")]}'\\\n\r ".includes(raw[i]!)) {
+    i += 1;
+  }
+  return raw.slice(i);
+}
+
+function asArray(value: unknown): unknown[] | null {
+  return Array.isArray(value) ? value : null;
+}
+
+function asString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function asNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function placeRefFromListItem(item: unknown): PlaceRef | null {
+  const row = asArray(item);
+  if (!row || row.length <= 2) return null;
+  const name = asString(row[2]);
+  if (!name) return null;
+
+  const info = asArray(row[1]);
+  let address: string | null = null;
+  let latitude: number | null = null;
+  let longitude: number | null = null;
+  let googlePlaceId: string | null = null;
+
+  if (info) {
+    address = asString(info[4]) ?? asString(info[2]);
+    const coords = asArray(info[5]);
+    if (coords && coords.length > 3) {
+      latitude = asNumber(coords[2]);
+      longitude = asNumber(coords[3]);
+    }
+    googlePlaceId = asString(info[7]);
   }
 
-  const expanded = await expandShortMapsUrl(candidates[0]!);
+  if (
+    latitude == null ||
+    longitude == null ||
+    Math.abs(latitude) > 90 ||
+    Math.abs(longitude) > 180
+  ) {
+    // Keep named entries without coords so the user can still refine later.
+    return {
+      placeId: googlePlaceId
+        ? `gmaps-list:${googlePlaceId}`
+        : `maps-share:${encodeURIComponent(name).slice(0, 80)}`,
+      label: name,
+      formattedAddress: address,
+      latitude: 0,
+      longitude: 0,
+    };
+  }
+
+  if (googlePlaceId) {
+    return {
+      placeId: googlePlaceId,
+      label: name,
+      formattedAddress: address,
+      latitude,
+      longitude,
+    };
+  }
+  return syntheticPlaceRef(name, latitude, longitude, address);
+}
+
+/** Parse entitylist/getlist JSON into PlaceRefs. */
+export function parseMapsListGetlistResponse(raw: string): ResolvedMapsShare {
+  const data = JSON.parse(stripGoogleXssi(raw)) as unknown;
+  const rootList = asArray(data);
+  const root = rootList ? asArray(rootList[0]) : null;
+  if (!root) {
+    throw new Error('無法解析 Google Maps 清單回應');
+  }
+
+  const listName = asString(root[4]);
+  const items = asArray(root[8]) ?? [];
+  const places: PlaceRef[] = [];
+  const seen = new Set<string>();
+
+  for (const item of items) {
+    const place = placeRefFromListItem(item);
+    if (!place) continue;
+    const key = `${place.placeId}|${place.latitude.toFixed(5)},${place.longitude.toFixed(5)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    places.push(place);
+  }
+
+  return { places, listName };
+}
+
+function pageLooksLikeMapsList(url: string, html: string): boolean {
+  if (/\/placelists\/list\//i.test(url)) return true;
+  if (/entitylist\/getlist/i.test(html)) return true;
+  if (/\/placelists\//i.test(html)) return true;
+  if (extractListId(url)) return true;
+  return false;
+}
+
+/**
+ * Fetch a Google Maps saved/shared list and return all places.
+ * Returns null when the URL is not a public list (e.g. a single place).
+ */
+export async function fetchGoogleMapsListPlaces(
+  url: string,
+): Promise<ResolvedMapsShare | null> {
+  let page: FetchedMapsPage;
+  try {
+    page = await fetchMapsPage(url);
+  } catch {
+    return null;
+  }
+
+  if (!pageLooksLikeMapsList(page.url, page.html)) {
+    return null;
+  }
+
+  let apiUrl = extractGetlistUrlFromHtml(page.html);
+  if (!apiUrl) {
+    const listId = extractListId(page.url) ?? extractListId(page.html);
+    if (!listId) return null;
+    const token = extractListToken(page.url) ?? extractListToken(page.html);
+    apiUrl = buildGetlistUrl(listId, token);
+  }
+
+  try {
+    const response = await fetch(apiUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: { 'User-Agent': BROWSER_USER_AGENT },
+    });
+    if (!response.ok) return null;
+    const raw = await response.text();
+    const parsed = parseMapsListGetlistResponse(raw);
+    if (parsed.places.length === 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveSingleMapsUrl(
+  url: string,
+  payload: IncomingSharePayload,
+  preferShareLabel: boolean,
+): Promise<PlaceRef> {
+  const expanded = await expandShortMapsUrl(url);
   const coords = parseCoordsFromMapsUrl(expanded);
   const nameFromUrl = parsePlaceNameFromMapsUrl(expanded);
-  const nameFromShare = labelFromSharePayload(payload);
+  const nameFromShare = preferShareLabel ? labelFromSharePayload(payload) : null;
   const label = nameFromShare || nameFromUrl || '地圖分享地點';
 
   const refined = await refinePlaceWithAutocomplete(label, coords);
@@ -203,7 +430,6 @@ export async function resolveGoogleMapsShareToPlace(
     return syntheticPlaceRef(label, coords.latitude, coords.longitude);
   }
 
-  // No coords and Places API unavailable / failed — still keep a named pin.
   return {
     placeId: `maps-share:${encodeURIComponent(label).slice(0, 80)}`,
     label,
@@ -211,4 +437,64 @@ export async function resolveGoogleMapsShareToPlace(
     latitude: 0,
     longitude: 0,
   };
+}
+
+/**
+ * Resolve a Google Maps share into one or more PlaceRefs.
+ * Shared lists expand to every contained place; single-place links stay one entry.
+ */
+export async function resolveGoogleMapsShareToPlaces(
+  payload: IncomingSharePayload,
+): Promise<ResolvedMapsShare> {
+  const candidates = extractShareCandidateUrls(payload);
+  if (candidates.length === 0) {
+    throw new Error('分享內容不是 Google Maps 地點連結');
+  }
+
+  // Prefer list parsing on the first link (Maps shares one list URL).
+  // Skip obvious single-place deep links to avoid an extra network round-trip.
+  const firstUrl = candidates[0]!;
+  const looksLikeSinglePlace =
+    /\/maps\/place\//i.test(firstUrl) && !/placelists/i.test(firstUrl);
+  if (!looksLikeSinglePlace) {
+    const listResult = await fetchGoogleMapsListPlaces(firstUrl);
+    if (listResult && listResult.places.length > 0) {
+      return listResult;
+    }
+  }
+
+  const places: PlaceRef[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < candidates.length; i += 1) {
+    const url = candidates[i]!;
+    try {
+      const place = await resolveSingleMapsUrl(url, payload, i === 0);
+      const key = `${place.placeId}|${place.latitude.toFixed(5)},${place.longitude.toFixed(5)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      places.push(place);
+    } catch {
+      // Try remaining candidates.
+    }
+  }
+
+  if (places.length === 0) {
+    throw new Error('無法從 Google Maps 分享解析地點');
+  }
+  return { places };
+}
+
+/**
+ * Resolve a Google Maps share payload into a PlaceRef for 備用地點.
+ * @deprecated Prefer resolveGoogleMapsShareToPlaces for list support.
+ */
+export async function resolveGoogleMapsShareToPlace(
+  payload: IncomingSharePayload,
+): Promise<PlaceRef> {
+  const resolved = await resolveGoogleMapsShareToPlaces(payload);
+  const first = resolved.places[0];
+  if (!first) {
+    throw new Error('無法從 Google Maps 分享解析地點');
+  }
+  return first;
 }

@@ -29,13 +29,14 @@ const config: ExpoConfig = {
       },
     ],
     './plugins/withFmtXcode26Fix.js',
+    './plugins/withEnsureReactPrebuilt.js',
     './plugins/withIosSceneLifecycle.js',
     '@bacons/apple-targets',
   ],
   ios: {
     supportsTablet: false,
     bundleIdentifier: 'com.invisibleworksop.mypodcast',
-    buildNumber: '25',
+    buildNumber: '26',
     appleTeamId: 'VHX5NF3JWK',
     infoPlist: {
       CFBundleDisplayName: '奧笛流',

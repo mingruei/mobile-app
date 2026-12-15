@@ -1,15 +1,21 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 
 import { usePlaceAutocomplete } from '../usePlaceAutocomplete';
+import { useGooglePlacesApiKey } from '../useGooglePlacesApiKey';
 import {
   createPlaceSessionToken,
   fetchPlaceSuggestions,
   fetchSelectedPlace,
 } from '../../utils/googlePlaces';
-import { isGooglePlacesConfigured } from '../../utils/googlePlacesConfig';
 
-jest.mock('../../utils/googlePlacesConfig', () => ({
-  isGooglePlacesConfigured: jest.fn(() => true),
+jest.mock('../useGooglePlacesApiKey', () => ({
+  useGooglePlacesApiKey: jest.fn(() => ({
+    apiKey: 'test-key',
+    isConfigured: true,
+    isReady: true,
+    setApiKey: jest.fn(),
+    clearApiKey: jest.fn(),
+  })),
 }));
 
 jest.mock('../../utils/googlePlaces', () => ({
@@ -18,8 +24,8 @@ jest.mock('../../utils/googlePlaces', () => ({
   fetchSelectedPlace: jest.fn(),
 }));
 
-const mockedIsConfigured = isGooglePlacesConfigured as jest.MockedFunction<
-  typeof isGooglePlacesConfigured
+const mockedUseGooglePlacesApiKey = useGooglePlacesApiKey as jest.MockedFunction<
+  typeof useGooglePlacesApiKey
 >;
 const mockedCreateToken = createPlaceSessionToken as jest.MockedFunction<
   typeof createPlaceSessionToken
@@ -33,7 +39,13 @@ describe('usePlaceAutocomplete', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.useFakeTimers();
-    mockedIsConfigured.mockReturnValue(true);
+    mockedUseGooglePlacesApiKey.mockReturnValue({
+      apiKey: 'test-key',
+      isConfigured: true,
+      isReady: true,
+      setApiKey: jest.fn(),
+      clearApiKey: jest.fn(),
+    });
     mockedCreateToken.mockReturnValue('session-token');
   });
 
@@ -42,7 +54,13 @@ describe('usePlaceAutocomplete', () => {
   });
 
   it('stays idle when Places is not configured', () => {
-    mockedIsConfigured.mockReturnValue(false);
+    mockedUseGooglePlacesApiKey.mockReturnValue({
+      apiKey: null,
+      isConfigured: false,
+      isReady: true,
+      setApiKey: jest.fn(),
+      clearApiKey: jest.fn(),
+    });
 
     const { result } = renderHook(() => usePlaceAutocomplete());
 

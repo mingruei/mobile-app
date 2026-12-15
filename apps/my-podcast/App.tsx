@@ -9,7 +9,7 @@ import { MiniPlayer } from './components/MiniPlayer';
 import { PlayerScreen } from './components/PlayerScreen';
 import { ShowScreen } from './components/ShowScreen';
 import { showOnScreen, usePodcastApp } from './hooks/usePodcastApp';
-import { sortedEpisodes } from './utils/autoDownload';
+import { nextUnheardAfterEpisode, sortedEpisodes } from './utils/autoDownload';
 import { colors } from './theme';
 import { storedEpisodeIsOnDevice } from './utils/episodeFiles';
 import { findEpisode, pickContinueListening } from './utils/library';
@@ -28,6 +28,14 @@ export default function App() {
   const playing = podcast.player.episodeId
     ? findEpisode(podcast.library, podcast.player.episodeId)
     : null;
+  const canPlayNext = Boolean(
+    playing &&
+      nextUnheardAfterEpisode(
+        playing.show,
+        playing.episode.id,
+        podcast.library.progressByEpisode,
+      ),
+  );
 
   return (
     <SafeAreaProvider>
@@ -64,6 +72,8 @@ export default function App() {
             onToggle={() => void podcast.togglePlayback()}
             onSeekBy={(delta) => void podcast.seekBy(delta)}
             onSeekToRatio={(ratio) => void podcast.seekToRatio(ratio)}
+            onNext={() => void podcast.playNextEpisode()}
+            canNext={canPlayNext}
             onRemoveDownload={() => {
               const episodeId = podcast.player.episodeId;
               const showId = podcast.player.showId;

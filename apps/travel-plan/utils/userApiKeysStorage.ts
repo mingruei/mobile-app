@@ -5,7 +5,7 @@ export const USER_API_KEYS_STORAGE_KEY = '@travel-plan/user-api-keys/v1';
 export type UserApiKeys = {
   googleMaps: string;
   aeroDataBox: string;
-  /** OpenAI key for KML multi-day itinerary planning. */
+  /** OpenAI key (reserved for future itinerary planning). */
   openAi: string;
   supabaseUrl: string;
   supabaseAnonKey: string;

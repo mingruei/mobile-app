@@ -10,8 +10,10 @@ import {
 } from './collectibleFileIO';
 import { normalizeFileUri } from './normalizeFileUri';
 import {
-  isCollectibleKind,
+  isStoredCollectibleKind,
+  normalizeCollectibleKind,
   COLLECTIBLE_KINDS,
+  CANONICAL_COLLECTIBLE_KIND,
   type RouteCollectible,
   type CollectibleKind,
 } from '../types/routeCollectible';
@@ -155,8 +157,8 @@ export function listAllCollectibles(): RouteCollectible[] {
         continue;
       }
 
-      const kind = kindEntry.name;
-      if (!isCollectibleKind(kind)) {
+      const normalizedKind = normalizeCollectibleKind(kindEntry.name);
+      if (!normalizedKind || !isStoredCollectibleKind(kindEntry.name)) {
         continue;
       }
 
@@ -165,7 +167,7 @@ export function listAllCollectibles(): RouteCollectible[] {
           continue;
         }
 
-        const item = parseCollectibleFile(routeId, kind, fileEntry);
+        const item = parseCollectibleFile(routeId, normalizedKind, fileEntry);
         if (item) {
           results.push(item);
         }

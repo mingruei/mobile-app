@@ -111,7 +111,7 @@ export function RouteDetailScreen({
 
       <Section title={t('route.progress')}>
         <CheckOption
-          label={t('route.kokudoSticker')}
+          label={t('route.kokudoSignSticker')}
           checked={progress.kokudoSticker}
           onToggle={() => toggleProgress(route.id, 'kokudoSticker')}
         />
@@ -120,35 +120,10 @@ export function RouteDetailScreen({
       <RouteCollectibleUploadSection
         routeId={route.id}
         kind="kokudo-sticker"
-        title={t('route.kokudoSticker')}
+        title={t('route.kokudoSignSticker')}
         onUploadPress={() => onRequestUpload('kokudo-sticker')}
         onRegisterUpload={(uploadFromSource) => registerUpload('kokudo-sticker', uploadFromSource)}
       />
-
-      <RouteCollectibleUploadSection
-        routeId={route.id}
-        kind="other-road-sign"
-        title={t('route.otherRoadSign')}
-        onUploadPress={() => onRequestUpload('other-road-sign')}
-        onRegisterUpload={(uploadFromSource) =>
-          registerUpload('other-road-sign', uploadFromSource)
-        }
-      />
-
-      {route.supportsHokkaidoKokudoSticker ? (
-        <>
-          <Text style={styles.hint}>{t('route.hokkaidoKokudoStickerHint')}</Text>
-          <RouteCollectibleUploadSection
-            routeId={route.id}
-            kind="hokkaido-kokudo-sticker"
-            title={t('route.hokkaidoKokudoSticker')}
-            onUploadPress={() => onRequestUpload('hokkaido-kokudo-sticker')}
-            onRegisterUpload={(uploadFromSource) =>
-              registerUpload('hokkaido-kokudo-sticker', uploadFromSource)
-            }
-          />
-        </>
-      ) : null}
     </ScrollView>
   );
 
@@ -220,5 +195,4 @@ const styles = StyleSheet.create({
   metaLabel: { fontWeight: '700', color: colors.textMuted },
   section: { gap: 8 },
   sectionTitle: { fontSize: 15, fontWeight: '700', color: colors.text },
-  hint: { fontSize: 13, color: colors.textMuted, lineHeight: 18 },
 });

@@ -9,6 +9,7 @@ import { StationList } from './components/StationList';
 import { StationMap } from './components/StationMap';
 import type { RegionId } from './constants/regions';
 import { colors } from './constants/theme';
+import { GooglePlacesApiKeyProvider } from './hooks/useGooglePlacesApiKey';
 import { MapProviderProvider } from './hooks/useMapProvider';
 import { StationGroupsProvider, useStationGroups } from './hooks/useStationGroups';
 import { StationDataProvider, useStations } from './hooks/useStationData';
@@ -444,11 +445,13 @@ export default function App() {
       <I18nProvider>
         <StationDataProvider>
           <MapProviderProvider>
-            <StationProgressProvider>
-              <StationGroupsProvider>
-                <AppContent />
-              </StationGroupsProvider>
-            </StationProgressProvider>
+            <GooglePlacesApiKeyProvider>
+              <StationProgressProvider>
+                <StationGroupsProvider>
+                  <AppContent />
+                </StationGroupsProvider>
+              </StationProgressProvider>
+            </GooglePlacesApiKeyProvider>
           </MapProviderProvider>
         </StationDataProvider>
       </I18nProvider>

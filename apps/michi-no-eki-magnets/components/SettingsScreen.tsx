@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { colors } from '../constants/theme';
 import { useAdaptiveLayout } from '../hooks/useAdaptiveLayout';
+import { useGooglePlacesApiKey } from '../hooks/useGooglePlacesApiKey';
 import { useStationData } from '../hooks/useStationData';
 import { useStationGroups } from '../hooks/useStationGroups';
 import { useStationProgress } from '../hooks/useStationProgress';
@@ -21,6 +24,9 @@ import type { CollectibleImportMode } from '../types/collectibleBackup';
 import { getAppVersionInfo } from '../utils/appVersion';
 import { FEEDBACK_EMAIL, openFeedbackEmail } from '../utils/openFeedbackEmail';
 import { TipJarSection } from './TipJarSection';
+
+const GOOGLE_CLOUD_CONSOLE_CREDENTIALS_URL =
+  'https://console.cloud.google.com/apis/credentials';
 
 type SettingsScreenProps = {
   onBack: () => void;
@@ -42,6 +48,13 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const { t } = useI18n();
   const { isWideLayout, readableContentMaxWidth, modalMaxWidth } = useAdaptiveLayout();
   const { mapProvider, setMapProvider } = useMapProvider();
+  const {
+    apiKey: storedGooglePlacesApiKey,
+    isConfigured: isGooglePlacesConfigured,
+    isReady: isGooglePlacesReady,
+    setApiKey: saveGooglePlacesApiKey,
+    clearApiKey: clearGooglePlacesApiKey,
+  } = useGooglePlacesApiKey();
   const { reloadProgressMap } = useStationProgress();
   const { reloadGroups } = useStationGroups();
   const {
@@ -59,10 +72,20 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const [collectibleMessage, setCollectibleMessage] = useState<string | null>(null);
   const [collectibleError, setCollectibleError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [googlePlacesApiKeyDraft, setGooglePlacesApiKeyDraft] = useState('');
+  const [googlePlacesApiKeyMessage, setGooglePlacesApiKeyMessage] = useState<string | null>(null);
+  const [savingGooglePlacesApiKey, setSavingGooglePlacesApiKey] = useState(false);
 
   useEffect(() => {
     void import('../utils/collectibleBackup');
   }, []);
+
+  useEffect(() => {
+    if (!isGooglePlacesReady) {
+      return;
+    }
+    setGooglePlacesApiKeyDraft(storedGooglePlacesApiKey ?? '');
+  }, [isGooglePlacesReady, storedGooglePlacesApiKey]);
 
   const isImportBusy = importPhase !== null;
 
@@ -212,6 +235,33 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
     { id: 'apple', labelKey: 'settings.mapProviderApple' },
     { id: 'google', labelKey: 'settings.mapProviderGoogle' },
   ];
+
+  const handleSaveGooglePlacesApiKey = async () => {
+    setSavingGooglePlacesApiKey(true);
+    setGooglePlacesApiKeyMessage(null);
+    try {
+      await saveGooglePlacesApiKey(googlePlacesApiKeyDraft);
+      setGooglePlacesApiKeyMessage(
+        googlePlacesApiKeyDraft.trim()
+          ? t('settings.googlePlacesApiKeySaved')
+          : t('settings.googlePlacesApiKeyCleared'),
+      );
+    } finally {
+      setSavingGooglePlacesApiKey(false);
+    }
+  };
+
+  const handleClearGooglePlacesApiKey = async () => {
+    setSavingGooglePlacesApiKey(true);
+    setGooglePlacesApiKeyMessage(null);
+    try {
+      await clearGooglePlacesApiKey();
+      setGooglePlacesApiKeyDraft('');
+      setGooglePlacesApiKeyMessage(t('settings.googlePlacesApiKeyCleared'));
+    } finally {
+      setSavingGooglePlacesApiKey(false);
+    }
+  };
 
   const appVersion = getAppVersionInfo();
 
@@ -367,6 +417,81 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
             </View>
           </View>
         ) : null}
+
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>{t('settings.googlePlacesApiKey')}</Text>
+          <Text style={styles.rowHint}>{t('settings.googlePlacesApiKeyHint')}</Text>
+          {!isGooglePlacesReady ? (
+            <ActivityIndicator size="small" color={colors.original} />
+          ) : (
+            <>
+              <Text style={styles.rowHint}>
+                {isGooglePlacesConfigured
+                  ? t('settings.googlePlacesApiKeyConfigured')
+                  : t('settings.googlePlacesApiKeyMissing')}
+              </Text>
+              <TextInput
+                value={googlePlacesApiKeyDraft}
+                onChangeText={(value) => {
+                  setGooglePlacesApiKeyDraft(value);
+                  setGooglePlacesApiKeyMessage(null);
+                }}
+                placeholder={t('settings.googlePlacesApiKeyPlaceholder')}
+                placeholderTextColor={colors.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="off"
+                textContentType="password"
+                secureTextEntry
+                style={styles.apiKeyInput}
+              />
+              <View style={styles.backupButtonRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={savingGooglePlacesApiKey}
+                  onPress={() => void handleSaveGooglePlacesApiKey()}
+                  style={[
+                    styles.primaryButton,
+                    styles.backupButton,
+                    savingGooglePlacesApiKey && styles.buttonDisabled,
+                  ]}
+                >
+                  {savingGooglePlacesApiKey ? (
+                    <ActivityIndicator size="small" color={colors.surface} />
+                  ) : (
+                    <Text style={styles.primaryButtonLabel}>{t('settings.googlePlacesApiKeySave')}</Text>
+                  )}
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={savingGooglePlacesApiKey || !isGooglePlacesConfigured}
+                  onPress={() => void handleClearGooglePlacesApiKey()}
+                  style={[
+                    styles.secondaryActionButton,
+                    (savingGooglePlacesApiKey || !isGooglePlacesConfigured) && styles.buttonDisabled,
+                  ]}
+                >
+                  <Text style={styles.secondaryActionButtonLabel}>
+                    {t('settings.googlePlacesApiKeyClear')}
+                  </Text>
+                </Pressable>
+              </View>
+              {googlePlacesApiKeyMessage ? (
+                <Text style={styles.successText}>{googlePlacesApiKeyMessage}</Text>
+              ) : null}
+            </>
+          )}
+
+          <Text style={styles.howToTitle}>{t('settings.googlePlacesApiKeyHowToTitle')}</Text>
+          <Text style={styles.rowHint}>{t('settings.googlePlacesApiKeyHowTo')}</Text>
+          <Pressable
+            accessibilityRole="link"
+            onPress={() => void Linking.openURL(GOOGLE_CLOUD_CONSOLE_CREDENTIALS_URL)}
+            style={styles.feedbackLink}
+          >
+            <Text style={styles.feedbackEmail}>{t('settings.googlePlacesApiKeyOpenConsole')}</Text>
+          </Pressable>
+        </View>
 
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>{t('settings.collectibleBackup')}</Text>
@@ -723,6 +848,23 @@ const styles = StyleSheet.create({
   optionLabel: {
     fontSize: 15,
     fontWeight: '600',
+    color: colors.text,
+  },
+  apiKeyInput: {
+    minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: colors.text,
+  },
+  howToTitle: {
+    marginTop: 4,
+    fontSize: 15,
+    fontWeight: '700',
     color: colors.text,
   },
 });

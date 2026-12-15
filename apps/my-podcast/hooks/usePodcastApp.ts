@@ -24,6 +24,7 @@ import {
   libraryWithoutHeardDownloads,
   adjacentDownloadedEpisode,
   missingDownloadIds,
+  nextUnheardAfterEpisode,
   nextUnheardEpisode,
   pruneShowDownloads,
   wantedEpisodeIds,
@@ -1273,23 +1274,31 @@ export function usePodcastApp() {
         commit((latest) => libraryAfterHeard(latest, episodeId, new Date().toISOString()).library);
         if (reason !== 'watch') deleteEpisodeOnWatch(episodeId);
       }
+      // Auto-fill may need the network; never let that path cancel a local next-up.
       void fillAutoDownloads(found.show.id);
       if (reason === 'finish') {
         const show = libraryRef.current.shows.find((item) => item.id === found.show.id) ?? found.show;
+        // Prefer an already-downloaded next (same rule as native arm / lock-screen).
+        // Using nextUnheardEpisode here used to pick an earlier undownloaded episode,
+        // call armAutoplayNext → cancelAutoplayNext, and wipe the armed local file.
+        // With network off that download fails and auto-advance dies.
+        const downloadedNext = adjacentDownloadedEpisode(
+          show,
+          episodeId,
+          libraryRef.current.progressByEpisode,
+          libraryRef.current.filesByEpisode,
+          'next',
+        );
+        if (downloadedNext) {
+          pendingAutoplay.current = null;
+          return;
+        }
         const next = nextUnheardEpisode(show, libraryRef.current.progressByEpisode);
         if (!next) {
           cancelAutoplayNext();
           return;
         }
-        // Native finish already schedules the episode armed during playback.
-        // Only wait on download when that next file is still missing.
-        const stored = libraryRef.current.filesByEpisode[next.id];
-        const ready = stored ? localFileSnapshot(stored.filename).exists : false;
-        if (ready) {
-          pendingAutoplay.current = null;
-        } else {
-          armAutoplayNext(show.id, next.id);
-        }
+        armAutoplayNext(show.id, next.id);
       }
     },
     [armAutoplayNext, cancelAutoplayNext, commit, fillAutoDownloads, unloadSound, updatePlayer],
@@ -1468,6 +1477,35 @@ export function usePodcastApp() {
     [remember, updatePlayer],
   );
 
+  const playNextEpisode = useCallback(async () => {
+    const current = playingRef.current;
+    const showId = current?.showId ?? playerRef.current.showId;
+    const episodeId = current?.episodeId ?? playerRef.current.episodeId;
+    if (!showId || !episodeId) {
+      updatePlayer({ message: '現在沒有正在聽的一集。' });
+      return;
+    }
+    const status = readLocalStatus();
+    if (status && status.durationMillis > 0) {
+      remember(status.positionMillis, status.durationMillis, false);
+    }
+    const found = findEpisode(libraryRef.current, episodeId);
+    if (!found || found.show.id !== showId) {
+      updatePlayer({ message: '找不到目前這一集，無法切換。' });
+      return;
+    }
+    const target = nextUnheardAfterEpisode(
+      found.show,
+      episodeId,
+      libraryRef.current.progressByEpisode,
+    );
+    if (!target) {
+      updatePlayer({ message: '沒有下一集了。' });
+      return;
+    }
+    await playEpisode(found.show.id, target.id, true);
+  }, [playEpisode, remember, updatePlayer]);
+
   const seekToRatio = useCallback(
     (ratio: number) => {
       const status = readLocalStatus();
@@ -1549,6 +1587,7 @@ export function usePodcastApp() {
     refreshShow,
     deleteShow,
     playEpisode,
+    playNextEpisode,
     togglePlayback,
     seekBy,
     seekToRatio,

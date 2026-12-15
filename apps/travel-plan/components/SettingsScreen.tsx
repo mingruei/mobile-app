@@ -428,7 +428,7 @@ export function SettingsScreen({
           onPress={() => openUrl('https://rapidapi.com/aedbx-aedbx/api/aerodatabox')}
         />
 
-        <FieldLabel>OpenAI（預留，目前匯入 KML 不使用）</FieldLabel>
+        <FieldLabel>OpenAI（預留）</FieldLabel>
         <Text style={styles.status}>{apiKeySourceLabel(snapshot.openAi.source)}</Text>
         <Text style={styles.status}>{describeResolvedApiKey('openAi')}</Text>
         <View style={styles.keyRow}>
@@ -458,7 +458,7 @@ export function SettingsScreen({
           ) : null}
         </View>
         <Hint>
-          金鑰可先存著；目前「匯入 KML」改為手動指定日／捨棄，暫不呼叫 OpenAI。
+          金鑰可先存著；景點清單請從 Google Maps 分享進來後手動指定日／捨棄，暫不呼叫 OpenAI。
         </Hint>
         <SecondaryButton
           label="開啟 OpenAI API Keys"

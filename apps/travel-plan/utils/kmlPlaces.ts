@@ -175,6 +175,34 @@ export function sortKmlPlacesForTrip(
   return sortKmlPlacesAlongAxis(places, from, to);
 }
 
+/** Same geographic ordering as KML import, for Google Maps list PlaceRefs. */
+export function sortPlaceRefsForTrip(
+  places: readonly PlaceRef[],
+  trip: Trip,
+): PlaceRef[] {
+  const asKml: KmlPlace[] = places.map((place) => ({
+    name: place.label,
+    description: place.formattedAddress ?? null,
+    latitude: place.latitude,
+    longitude: place.longitude,
+  }));
+  const sorted = sortKmlPlacesForTrip(asKml, trip);
+  const remaining = [...places];
+  const out: PlaceRef[] = [];
+  for (const item of sorted) {
+    const index = remaining.findIndex(
+      (place) =>
+        place.label === item.name &&
+        Math.abs(place.latitude - item.latitude) < 1e-6 &&
+        Math.abs(place.longitude - item.longitude) < 1e-6,
+    );
+    if (index < 0) continue;
+    out.push(remaining[index]!);
+    remaining.splice(index, 1);
+  }
+  return out.concat(remaining);
+}
+
 /**
  * Parse Google My Maps / Earth KML into placemarks with coordinates.
  * Skips marks without Point coordinates; drops near-duplicate coords.

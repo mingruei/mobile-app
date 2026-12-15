@@ -14,6 +14,12 @@ type ShareIntentHostProps = {
   onOpenTrip: (tripId: string) => void;
   /** Open trip editor (for pending place review). */
   onOpenTripEdit?: (tripId: string) => void;
+  /** Open day-assignment UI for a Google Maps shared list. */
+  onOpenImportPlaces: (
+    tripId: string,
+    places: PlaceRef[],
+    listName?: string | null,
+  ) => void;
   /** Called after attachments are persisted so open trip screens can reload. */
   onDocumentsChanged?: () => void;
   onSaveVisaChecklist: (tripId: string, checklist: PreTripChecklist) => Promise<void>;
@@ -27,13 +33,13 @@ type ShareIntentHostProps = {
 function buildSummary(payload: IncomingSharePayload): string {
   if (isGoogleMapsPlaceShare(payload)) {
     const title = payload.title?.trim();
-    if (title && !/^https?:\/\//i.test(title)) return `地圖地點：${title}`;
+    if (title && !/^https?:\/\//i.test(title)) return `Google Maps：${title}`;
     const textLine = payload.text
       ?.split(/\n/)
       .map((line) => line.trim())
       .find((line) => line && !/^https?:\/\//i.test(line) && !/^geo:/i.test(line));
-    if (textLine) return `地圖地點：${textLine}`;
-    return '收到 Google Maps 地點';
+    if (textLine) return `Google Maps：${textLine}`;
+    return '收到 Google Maps 分享';
   }
   const fileCount = payload.files?.length ?? 0;
   if (fileCount > 0) {
@@ -59,6 +65,7 @@ export function ShareIntentHost({
   trips,
   onOpenTrip,
   onOpenTripEdit,
+  onOpenImportPlaces,
   onDocumentsChanged,
   onSaveVisaChecklist,
   onSavePendingPlace,
@@ -99,22 +106,30 @@ export function ShareIntentHost({
   const handleSaved = (
     tripId: string,
     count: number,
-    kind: 'attachment' | 'visa' | 'pendingPlace',
+    kind: 'attachment' | 'visa' | 'pendingPlace' | 'importPlaces',
   ) => {
     setOpen(false);
     resetShareIntent();
     onDocumentsChanged?.();
+    if (kind === 'importPlaces') {
+      // Assignment screen is already opened by onOpenImportPlaces.
+      return;
+    }
     if (kind === 'pendingPlace') {
-      Alert.alert('已加入備用地點', '已把 Google Maps 地點存入此行程的「？ 備用地點」。', [
-        { text: '稍後查看', style: 'cancel' },
-        {
-          text: '打開編輯',
-          onPress: () => {
-            if (onOpenTripEdit) onOpenTripEdit(tripId);
-            else onOpenTrip(tripId);
+      Alert.alert(
+        '已加入備用地點',
+        '已把 Google Maps 地點存入此行程的「？ 備用地點」。',
+        [
+          { text: '稍後查看', style: 'cancel' },
+          {
+            text: '打開編輯',
+            onPress: () => {
+              if (onOpenTripEdit) onOpenTripEdit(tripId);
+              else onOpenTrip(tripId);
+            },
           },
-        },
-      ]);
+        ],
+      );
       return;
     }
     const message =
@@ -143,6 +158,7 @@ export function ShareIntentHost({
       onSaved={handleSaved}
       onSaveVisaChecklist={onSaveVisaChecklist}
       onSavePendingPlace={onSavePendingPlace}
+      onOpenImportPlaces={onOpenImportPlaces}
     />
   );
 }

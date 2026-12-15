@@ -1,6 +1,10 @@
 import { strFromU8 } from 'fflate';
 
-import { isCollectibleKind, type CollectibleKind } from '../types/routeCollectible';
+import {
+  CANONICAL_COLLECTIBLE_KIND,
+  normalizeCollectibleKind,
+  type CollectibleKind,
+} from '../types/routeCollectible';
 import {
   COLLECTIBLE_BACKUP_MANIFEST_NAME,
   COLLECTIBLE_BACKUP_PROGRESS_NAME,
@@ -156,10 +160,10 @@ export function parseCollectibleZipPath(
   }
 
   const routeId = Number(match[1]);
-  const kind = match[2] as CollectibleKind;
+  const kind = normalizeCollectibleKind(match[2] ?? '');
   const filename = match[3];
 
-  if (!Number.isFinite(routeId) || routeId <= 0 || !filename || !isCollectibleKind(kind)) {
+  if (!Number.isFinite(routeId) || routeId <= 0 || !filename || !kind) {
     return null;
   }
 
@@ -168,28 +172,39 @@ export function parseCollectibleZipPath(
 
 export function parseManifestEntry(
   entry: Record<string, unknown>,
-): { routeId: number; kind: CollectibleKind; filename: string } | null {
-  const fromZipPath = parseCollectibleZipPath(typeof entry.zipPath === 'string' ? entry.zipPath : '');
+): { routeId: number; kind: CollectibleKind; filename: string; zipPath: string } | null {
+  const rawZipPath = typeof entry.zipPath === 'string' ? entry.zipPath : '';
+  const fromZipPath = parseCollectibleZipPath(rawZipPath);
   if (fromZipPath) {
-    return fromZipPath;
+    return {
+      ...fromZipPath,
+      zipPath: normalizeZipEntryPath(rawZipPath),
+    };
   }
 
   const routeId = Number(entry.routeId);
-  const kind = entry.kind;
+  const rawKind = typeof entry.kind === 'string' ? entry.kind : '';
+  const kind = normalizeCollectibleKind(rawKind);
   const filename = entry.filename;
 
   if (
     !Number.isFinite(routeId) ||
     routeId <= 0 ||
-    typeof kind !== 'string' ||
-    !isCollectibleKind(kind) ||
+    !kind ||
     typeof filename !== 'string' ||
     filename.length === 0
   ) {
     return null;
   }
 
-  return { routeId, kind, filename };
+  // Keep legacy folder names in zipPath so import can find files in old archives.
+  const sourceKind = normalizeCollectibleKind(rawKind) ? rawKind : CANONICAL_COLLECTIBLE_KIND;
+  return {
+    routeId,
+    kind,
+    filename,
+    zipPath: `${COLLECTIBLE_BACKUP_ZIP_PREFIX}/${routeId}/${sourceKind}/${filename}`,
+  };
 }
 
 export function validateManifest(
@@ -234,7 +249,8 @@ export function validateManifest(
         Number.isFinite((entry as CollectibleBackupEntry).createdAt)
           ? (entry as CollectibleBackupEntry).createdAt
           : Date.now(),
-      zipPath: getCollectibleZipPath(parsed.routeId, parsed.kind, parsed.filename),
+      // Prefer archive path (may still use a legacy kind folder).
+      zipPath: parsed.zipPath || getCollectibleZipPath(parsed.routeId, parsed.kind, parsed.filename),
     });
   }
 

@@ -122,6 +122,18 @@ export type TranslationDictionary = {
     feedback: string;
     feedbackHint: string;
     feedbackUnavailable: string;
+    googlePlacesApiKey: string;
+    googlePlacesApiKeyHint: string;
+    googlePlacesApiKeyPlaceholder: string;
+    googlePlacesApiKeySave: string;
+    googlePlacesApiKeyClear: string;
+    googlePlacesApiKeySaved: string;
+    googlePlacesApiKeyCleared: string;
+    googlePlacesApiKeyConfigured: string;
+    googlePlacesApiKeyMissing: string;
+    googlePlacesApiKeyHowToTitle: string;
+    googlePlacesApiKeyHowTo: string;
+    googlePlacesApiKeyOpenConsole: string;
   };
   filter: {
     region: string;

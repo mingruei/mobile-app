@@ -7,6 +7,7 @@ import {
   libraryWithoutHeardDownloads,
   adjacentDownloadedEpisode,
   missingDownloadIds,
+  nextUnheardAfterEpisode,
   nextUnheardEpisode,
   pruneShowDownloads,
   sortedEpisodes,
@@ -137,6 +138,51 @@ describe('auto download queue', () => {
     expect(
       adjacentDownloadedEpisode(podcast, 'a', { b: heard }, files, 'next'),
     ).toEqual(expect.objectContaining({ id: 'd' }));
+  });
+
+  it('picks the next unheard episode after the current one for manual skip', () => {
+    const podcast = show(
+      [
+        episode('a', '2026-01-01T00:00:00.000Z'),
+        episode('b', '2026-02-01T00:00:00.000Z'),
+        episode('c', '2026-03-01T00:00:00.000Z'),
+      ],
+      'oldest',
+      3,
+    );
+    expect(nextUnheardAfterEpisode(podcast, 'a', {})).toEqual(expect.objectContaining({ id: 'b' }));
+    expect(nextUnheardAfterEpisode(podcast, 'a', { b: heard })).toEqual(
+      expect.objectContaining({ id: 'c' }),
+    );
+    expect(nextUnheardAfterEpisode(podcast, 'c', {})).toBeNull();
+    // Still on an unheard current: nextUnheard would return current; after-current must not.
+    expect(nextUnheardEpisode(podcast, {})).toEqual(expect.objectContaining({ id: 'a' }));
+    expect(nextUnheardAfterEpisode(podcast, 'a', {})).toEqual(expect.objectContaining({ id: 'b' }));
+  });
+
+  it('keeps a later downloaded next when an earlier unheard episode has no file', () => {
+    // Finish-autoplay must use adjacentDownloaded, not nextUnheard: otherwise offline
+    // finish would try to download the gap episode and cancel the armed local next.
+    const podcast = show(
+      [
+        episode('a', '2026-01-01T00:00:00.000Z'),
+        episode('b', '2026-02-01T00:00:00.000Z'),
+        episode('c', '2026-03-01T00:00:00.000Z'),
+      ],
+      'oldest',
+      3,
+    );
+    const file = (id: string) => ({
+      filename: `${id}.mp3`,
+      bytes: 10,
+      downloadedAt: '2026-10-01T00:00:00.000Z',
+    });
+    const files = { a: file('a'), c: file('c') };
+    const afterAHeard = { a: heard };
+    expect(nextUnheardEpisode(podcast, afterAHeard)).toEqual(expect.objectContaining({ id: 'b' }));
+    expect(adjacentDownloadedEpisode(podcast, 'a', afterAHeard, files, 'next')).toEqual(
+      expect.objectContaining({ id: 'c' }),
+    );
   });
 
   it('keeps the first n unheard episodes and skips ones already on disk', () => {

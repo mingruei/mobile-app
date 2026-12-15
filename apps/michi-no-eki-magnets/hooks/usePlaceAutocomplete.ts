@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useGooglePlacesApiKey } from './useGooglePlacesApiKey';
 import type { PlaceSuggestion } from '../types/placeSuggestion';
 import type { SelectedPlace } from '../types/selectedPlace';
-import { isGooglePlacesConfigured } from '../utils/googlePlacesConfig';
 import {
   createPlaceSessionToken,
   fetchPlaceSuggestions,
@@ -33,7 +33,7 @@ export function usePlaceAutocomplete(): UsePlaceAutocompleteResult {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const sessionTokenRef = useRef<string | null>(null);
   const requestIdRef = useRef(0);
-  const isConfigured = isGooglePlacesConfigured();
+  const { isConfigured } = useGooglePlacesApiKey();
 
   const beginSession = useCallback(() => {
     sessionTokenRef.current = createPlaceSessionToken();

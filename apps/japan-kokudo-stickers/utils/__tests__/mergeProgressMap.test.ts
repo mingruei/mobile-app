@@ -6,51 +6,41 @@ import {
 } from '../mergeProgressMap';
 
 describe('mergeProgressMap', () => {
-  it('normalizes progress maps and legacy countrySignMagnet', () => {
+  it('collapses legacy three-kind progress into one collected flag', () => {
     const map = normalizeProgressMap({
       '1': {
-        kokudoSticker: true,
-        otherRoadSign: false,
-        countrySignMagnet: true,
-        updatedAt: { kokudoSticker: 10, otherRoadSign: 0, countrySignMagnet: 20 },
+        kokudoSticker: false,
+        otherRoadSign: true,
+        countrySignMagnet: false,
+        updatedAt: { kokudoSticker: 0, otherRoadSign: 20, countrySignMagnet: 0 },
       },
     });
 
     expect(map[1]).toEqual({
       kokudoSticker: true,
-      otherRoadSign: false,
-      hokkaidoKokudoSticker: true,
       updatedAt: {
-        kokudoSticker: 10,
-        otherRoadSign: 0,
-        hokkaidoKokudoSticker: 20,
+        kokudoSticker: 20,
       },
     });
   });
 
-  it('merges by newer updatedAt per field', () => {
+  it('merges by newer updatedAt', () => {
     const left = {
       1: {
         kokudoSticker: true,
-        otherRoadSign: false,
-        hokkaidoKokudoSticker: false,
-        updatedAt: { kokudoSticker: 100, otherRoadSign: 0, hokkaidoKokudoSticker: 0 },
+        updatedAt: { kokudoSticker: 100 },
       },
     };
     const right = {
       1: {
         kokudoSticker: false,
-        otherRoadSign: true,
-        hokkaidoKokudoSticker: true,
-        updatedAt: { kokudoSticker: 50, otherRoadSign: 200, hokkaidoKokudoSticker: 200 },
+        updatedAt: { kokudoSticker: 50 },
       },
     };
 
     expect(mergeProgressMaps(left, right)[1]).toEqual({
       kokudoSticker: true,
-      otherRoadSign: true,
-      hokkaidoKokudoSticker: true,
-      updatedAt: { kokudoSticker: 100, otherRoadSign: 200, hokkaidoKokudoSticker: 200 },
+      updatedAt: { kokudoSticker: 100 },
     });
   });
 
@@ -58,23 +48,17 @@ describe('mergeProgressMap', () => {
     const base = {
       1: {
         kokudoSticker: true,
-        otherRoadSign: false,
-        hokkaidoKokudoSticker: false,
-        updatedAt: { kokudoSticker: 1, otherRoadSign: 0, hokkaidoKokudoSticker: 0 },
+        updatedAt: { kokudoSticker: 1 },
       },
       2: {
         kokudoSticker: false,
-        otherRoadSign: true,
-        hokkaidoKokudoSticker: false,
-        updatedAt: { kokudoSticker: 0, otherRoadSign: 1, hokkaidoKokudoSticker: 0 },
+        updatedAt: { kokudoSticker: 0 },
       },
     };
     const patch = {
       1: {
         kokudoSticker: false,
-        otherRoadSign: true,
-        hokkaidoKokudoSticker: true,
-        updatedAt: { kokudoSticker: 9, otherRoadSign: 9, hokkaidoKokudoSticker: 9 },
+        updatedAt: { kokudoSticker: 9 },
       },
     };
 
@@ -87,18 +71,14 @@ describe('mergeProgressMap', () => {
     const serialized = serializeProgressMap({
       5: {
         kokudoSticker: true,
-        otherRoadSign: false,
-        hokkaidoKokudoSticker: false,
-        updatedAt: { kokudoSticker: 3, otherRoadSign: 0, hokkaidoKokudoSticker: 0 },
+        updatedAt: { kokudoSticker: 3 },
       },
     });
 
     expect(serialized).toEqual({
       '5': {
         kokudoSticker: true,
-        otherRoadSign: false,
-        hokkaidoKokudoSticker: false,
-        updatedAt: { kokudoSticker: 3, otherRoadSign: 0, hokkaidoKokudoSticker: 0 },
+        updatedAt: { kokudoSticker: 3 },
       },
     });
   });

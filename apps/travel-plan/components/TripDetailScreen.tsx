@@ -2,6 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, Share, StyleSheet, View } from 'react-native';
 
+import type { PlaceRef } from '../types/place';
 import type { FlightInfo, Trip } from '../types/trip';
 import { colors, fonts } from '../theme';
 import { isAeroDataBoxConfigured } from '../utils/aeroDataBoxConfig';
@@ -13,6 +14,11 @@ import {
 } from '../utils/aeroDataBoxFlights';
 import { applyFlightLookupToInfo } from '../utils/flightInfoFromLookup';
 import { formatDisplayDate, formatDisplayDateTime, parseIsoDate } from '../utils/formatTime';
+import {
+  extractShareCandidateUrls,
+  isMapsListImport,
+  resolveGoogleMapsShareToPlaces,
+} from '../utils/googleMapsSharePlace';
 import { itineraryTravelModeLabel } from '../utils/legTravelMode';
 import { DEFAULT_TRIP_TITLE } from '../utils/tripFactory';
 import { isTransferFilled, transferSummary } from '../utils/transferMode';
@@ -42,9 +48,14 @@ type TripDetailScreenProps = {
   onOpenRental: () => void;
   onOpenDay: (dayId: string) => void;
   onAddDay: () => void;
-  onOpenImportKml: () => void;
   onRemovePendingPlace: (pendingId: string) => void;
   onMovePendingPlaceToDay: (pendingId: string, dayId: string) => void;
+  /** Open day-assignment UI for a Google Maps shared list. */
+  onOpenImportPlaces: (
+    places: PlaceRef[],
+    listName?: string | null,
+  ) => void;
+  onAddPendingPlace: (place: PlaceRef, options?: { notes?: string }) => Promise<void>;
   onOpenReturnFlight: () => void;
   onOpenTransferFromAirport: () => void;
   onOpenChecklist: () => void;
@@ -91,9 +102,10 @@ export function TripDetailScreen({
   onOpenRental,
   onOpenDay,
   onAddDay,
-  onOpenImportKml,
   onRemovePendingPlace,
   onMovePendingPlaceToDay,
+  onOpenImportPlaces,
+  onAddPendingPlace,
   onOpenReturnFlight,
   onOpenTransferFromAirport,
   onOpenChecklist,
@@ -108,7 +120,63 @@ export function TripDetailScreen({
   const [outboundNumber, setOutboundNumber] = useState(trip.flight.flightNumber);
   const [returnNumber, setReturnNumber] = useState(trip.returnFlight.flightNumber);
   const [setupBusy, setSetupBusy] = useState(false);
+  const [mapsLink, setMapsLink] = useState('');
+  const [mapsImportBusy, setMapsImportBusy] = useState(false);
   const configured = isAeroDataBoxConfigured();
+
+  const handlePasteMapsLinkFromClipboard = () => {
+    void (async () => {
+      try {
+        const text = (await Clipboard.getStringAsync()).trim();
+        if (!text) {
+          Alert.alert('剪貼簿是空的', '請先在 Google Maps 複製清單連結。');
+          return;
+        }
+        setMapsLink(text);
+      } catch {
+        Alert.alert('無法讀取剪貼簿', '請手動貼上 Google Maps 連結。');
+      }
+    })();
+  };
+
+  const handleImportMapsLink = () => {
+    if (mapsImportBusy) return;
+    const urls = extractShareCandidateUrls({ text: mapsLink });
+    if (urls.length === 0) {
+      Alert.alert(
+        '不是 Google Maps 連結',
+        '請貼上 maps.app.goo.gl 或 google.com/maps 的清單／地點連結。',
+      );
+      return;
+    }
+    void (async () => {
+      setMapsImportBusy(true);
+      try {
+        const resolved = await resolveGoogleMapsShareToPlaces({
+          text: mapsLink.trim(),
+          webUrl: urls[0] ?? null,
+        });
+        if (isMapsListImport(resolved)) {
+          onOpenImportPlaces(resolved.places, resolved.listName ?? null);
+          setMapsLink('');
+          return;
+        }
+        const place = resolved.places[0];
+        if (!place) {
+          throw new Error('無法從連結解析地點');
+        }
+        await onAddPendingPlace(place);
+        setMapsLink('');
+        Alert.alert('已加入備用地點', `「${place.label}」已存入備用地點。`);
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : '無法解析 Google Maps 連結';
+        Alert.alert('無法匯入', message);
+      } finally {
+        setMapsImportBusy(false);
+      }
+    })();
+  };
 
   useEffect(() => {
     setOutboundNumber(trip.flight.flightNumber);
@@ -380,7 +448,34 @@ export function TripDetailScreen({
             <Text style={styles.chevron}>›</Text>
           </Pressable>
         ))}
-        <SecondaryButton label="匯入 KML" onPress={onOpenImportKml} />
+        <FieldLabel>匯入 Google Maps 清單</FieldLabel>
+        <Hint>
+          iPhone／iPad 可從 Google Maps「分享」到本 App。Mac
+          沒有分享到 App 時，請複製清單連結後貼上（也可貼單一地點）。
+        </Hint>
+        <FieldInput
+          value={mapsLink}
+          onChangeText={setMapsLink}
+          placeholder="貼上 maps.app.goo.gl / Google Maps 連結"
+          autoCapitalize="none"
+          autoCorrect={false}
+          textContentType="URL"
+          keyboardType="url"
+          returnKeyType="done"
+          onSubmitEditing={handleImportMapsLink}
+        />
+        <View style={styles.mapsLinkActions}>
+          <SecondaryButton
+            label="從剪貼簿貼上"
+            onPress={handlePasteMapsLinkFromClipboard}
+            disabled={mapsImportBusy}
+          />
+          <SecondaryButton
+            label={mapsImportBusy ? '解析中…' : '匯入連結'}
+            onPress={handleImportMapsLink}
+            disabled={mapsImportBusy || mapsLink.trim().length === 0}
+          />
+        </View>
         <SecondaryButton label="新增一天" onPress={onAddDay} />
       </Card>
 
@@ -531,6 +626,11 @@ const styles = StyleSheet.create({
     fontSize: fonts.section,
     fontWeight: '700',
     color: colors.ink,
+  },
+  mapsLinkActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   busyRow: {
     flexDirection: 'row',

@@ -53,6 +53,21 @@ export function nextUnheardEpisode(
   );
 }
 
+/** Next unheard episode after `episodeId` in listen order (may not be downloaded yet). */
+export function nextUnheardAfterEpisode(
+  show: Show,
+  episodeId: string,
+  progressByEpisode: Record<string, EpisodeProgress>,
+): Episode | null {
+  const ordered = sortedEpisodes(show.episodes, show.episodeOrder);
+  const index = ordered.findIndex((episode) => episode.id === episodeId);
+  const start = index < 0 ? 0 : index + 1;
+  for (let i = start; i < ordered.length; i += 1) {
+    if (!isHeard(progressByEpisode[ordered[i].id])) return ordered[i];
+  }
+  return null;
+}
+
 /**
  * Next or previous unheard episode that already has a file on the phone,
  * relative to `episodeId` in the show's listen order. Used by CarPlay / lock-screen

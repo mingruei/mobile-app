@@ -43,10 +43,8 @@ function RouteListItem({
       <Text style={styles.itemTitle}>{route.nameZh ?? route.nameJa}</Text>
       <Text style={styles.itemLocation}>{location}</Text>
       <View style={styles.progressRow}>
-        {progress.kokudoSticker ? <Text style={styles.tag}>{t('route.kokudoSticker')}</Text> : null}
-        {progress.otherRoadSign ? <Text style={styles.tag}>{t('route.otherRoadSign')}</Text> : null}
-        {progress.hokkaidoKokudoSticker ? (
-          <Text style={styles.tag}>{t('route.hokkaidoKokudoSticker')}</Text>
+        {progress.kokudoSticker ? (
+          <Text style={styles.tag}>{t('route.kokudoSignSticker')}</Text>
         ) : null}
       </View>
     </Pressable>

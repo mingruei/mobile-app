@@ -196,7 +196,13 @@ export type Screen =
   | { name: 'flight'; tripId: string }
   | { name: 'rental'; tripId: string }
   | { name: 'day'; tripId: string; dayId: string }
-  | { name: 'importKml'; tripId: string }
+  /** Assign Google Maps shared-list places onto days / pending / discard. */
+  | {
+      name: 'importPlaces';
+      tripId: string;
+      places: PlaceRef[];
+      listName?: string | null;
+    }
   | { name: 'returnFlight'; tripId: string }
   | { name: 'transferFromAirport'; tripId: string }
   | { name: 'settings' }

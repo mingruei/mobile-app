@@ -16,7 +16,12 @@ import {
   type CollectibleImportMode,
   type CollectibleImportResult,
 } from '../types/collectibleBackup';
-import { COLLECTIBLE_PROGRESS_FIELD, isCollectibleKind, type CollectibleKind } from '../types/routeCollectible';
+import {
+  CANONICAL_COLLECTIBLE_KIND,
+  COLLECTIBLE_PROGRESS_FIELD,
+  normalizeCollectibleKind,
+  type CollectibleKind,
+} from '../types/routeCollectible';
 import {
   EMPTY_ROUTE_PROGRESS_ENTRY,
   ROUTE_PROGRESS_FIELDS,
@@ -40,6 +45,7 @@ import {
 import { loadProgressMap, saveProgressMap } from './routeProgressStorage';
 import { normalizeZipEntryPath, validateManifest } from './collectibleBackupManifest';
 import {
+  hasExportableProgress,
   mergeProgressMaps,
   mergeProgressMapsPatch,
   normalizeProgressMap,
@@ -59,12 +65,6 @@ function yieldToMainThread(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, Platform.OS === 'android' ? 16 : 0);
   });
-}
-
-function hasExportableProgress(progressMap: RouteProgressMap): boolean {
-  return Object.values(progressMap).some((entry) =>
-    ROUTE_PROGRESS_FIELDS.some((field) => entry[field]),
-  );
 }
 
 function countProgressRoutes(progressMap: RouteProgressMap): number {
@@ -174,8 +174,8 @@ function buildManifestFromExtractedDirectory(
         continue;
       }
 
-      const kind = kindEntry.name;
-      if (!isCollectibleKind(kind)) {
+      const kind = normalizeCollectibleKind(kindEntry.name);
+      if (!kind) {
         continue;
       }
 
@@ -373,9 +373,10 @@ async function markImportedCollectibles(importedKeys: Set<string>): Promise<numb
     const [routeIdRaw, kindRaw] = key.split(':');
     const routeId = Number(routeIdRaw);
     const kind = kindRaw as CollectibleKind;
-    const progressField = COLLECTIBLE_PROGRESS_FIELD[kind] as RouteProgressField;
+    const normalizedKind = normalizeCollectibleKind(kind) ?? CANONICAL_COLLECTIBLE_KIND;
+    const progressField = COLLECTIBLE_PROGRESS_FIELD[normalizedKind] as RouteProgressField;
 
-    if (!Number.isFinite(routeId) || routeId <= 0 || !isCollectibleKind(kind)) {
+    if (!Number.isFinite(routeId) || routeId <= 0) {
       continue;
     }
 

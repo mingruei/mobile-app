@@ -29,16 +29,12 @@ export const zhHant: TranslationDictionary = {
     prefecture: '都道府縣',
     progress: '收集進度',
     searchPlaceholder: '搜尋國道號碼',
-    hasKokudoSticker: '已收集國道貼紙',
-    noKokudoSticker: '未收集國道貼紙',
+    hasKokudoSticker: '已收集國道標誌貼紙',
+    noKokudoSticker: '未收集國道標誌貼紙',
   },
   route: {
     progress: '進度',
-    kokudoSticker: 'V-Country 国道ステッカー',
-    otherRoadSign: '其它道路標誌貼紙',
-    hokkaidoKokudoSticker: '北海道國道貼紙',
-    hokkaidoKokudoStickerHint:
-      '北海道另有盾形國道貼紙（常含道之駅名，與 V-Country 国道ステッカー不同）。',
+    kokudoSignSticker: '國道標誌貼紙',
     start: '起點',
     end: '終點',
     viaPrefectures: '經過都道府縣',
@@ -63,7 +59,7 @@ export const zhHant: TranslationDictionary = {
     title: '設定',
     about: '關於',
     aboutBody:
-      '以 V-Country 国道ステッカー收集為主；北海道路線可另記盾形北海道國道貼紙。地圖僅標示路線（OpenStreetMap），不含導航與販售點。',
+      '記錄日本國道標誌貼紙收集進度。地圖僅標示路線（OpenStreetMap），不含導航與販售點。',
     feedback: '意見回饋',
     version: '版本資訊',
     versionValue: '{{version}}（{{build}}）',
@@ -109,15 +105,9 @@ export const zhHant: TranslationDictionary = {
   ocr: {
     scanSticker: '掃貼紙',
     assignTitle: '指派國道路號',
-    assignHint: '辨識為 V-Country 国道ステッカー（国道＋號碼＋ROUTE）。路號或類型不對可手動改。',
-    assignHintHokkaido:
-      '辨識為北海道國道貼紙（北海道／HOKKAIDO 字樣）。路號或類型不對可手動改。',
-    assignHintOther:
-      '辨識為其它國道貼紙（多為 ROUTE＋號碼＋地名／道之駅，通常無「国道」）。路號或類型不對可手動改。',
+    assignHint: '辨識出路號後存成國道標誌貼紙；路號不對可手動改。',
     unsupported: '此裝置暫不支援 OCR，請手動輸入路號。',
     routeNumber: '國道號碼',
-    stickerKind: '貼紙類型',
-    hokkaidoKindUnavailable: '此路號非北海道路線，無法存成北海道國道貼紙。',
     routeNotFound: '目錄中沒有這條國道',
     enterRouteNumber: '請輸入國道號碼',
     saveSticker: '存成貼紙',

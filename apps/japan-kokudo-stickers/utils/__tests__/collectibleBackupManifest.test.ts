@@ -43,6 +43,23 @@ describe('collectibleBackupManifest', () => {
       });
     });
 
+    it('normalizes legacy kinds into kokudo-sticker', () => {
+      expect(
+        parseCollectibleZipPath('route-collectibles/3/other-road-sign/page-1.jpg'),
+      ).toEqual({
+        routeId: 3,
+        kind: 'kokudo-sticker',
+        filename: 'page-1.jpg',
+      });
+      expect(
+        parseCollectibleZipPath('route-collectibles/5/hokkaido-kokudo-sticker/card.jpg'),
+      ).toEqual({
+        routeId: 5,
+        kind: 'kokudo-sticker',
+        filename: 'card.jpg',
+      });
+    });
+
     it('rejects invalid paths', () => {
       expect(parseCollectibleZipPath('manifest.json')).toBeNull();
       expect(parseCollectibleZipPath('route-collectibles/0/kokudo-sticker/a.jpg')).toBeNull();
@@ -50,15 +67,16 @@ describe('collectibleBackupManifest', () => {
   });
 
   describe('parseManifestEntry', () => {
-    it('parses zipPath-based entries', () => {
+    it('parses zipPath-based entries and keeps archive path', () => {
       expect(
         parseManifestEntry({
           zipPath: 'route-collectibles/3/other-road-sign/page-1.jpg',
         }),
       ).toEqual({
         routeId: 3,
-        kind: 'other-road-sign',
+        kind: 'kokudo-sticker',
         filename: 'page-1.jpg',
+        zipPath: 'route-collectibles/3/other-road-sign/page-1.jpg',
       });
     });
 
@@ -71,8 +89,9 @@ describe('collectibleBackupManifest', () => {
         }),
       ).toEqual({
         routeId: 5,
-        kind: 'hokkaido-kokudo-sticker',
+        kind: 'kokudo-sticker',
         filename: 'card.jpg',
+        zipPath: 'route-collectibles/5/hokkaido-kokudo-sticker/card.jpg',
       });
     });
   });

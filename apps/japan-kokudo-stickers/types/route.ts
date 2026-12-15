@@ -15,8 +15,8 @@ export type HighwayRoute = {
    */
   viaPlaces?: string[];
   /**
-   * Show Hokkaido-style national route sticker section
-   * (e.g. shield with Hokkaido silhouette + roadside station name).
+   * Hokkaido routes use municipality via-labels instead of prefecture chains.
+   * (Formerly also gated a separate sticker kind; stickers are now unified.)
    */
   supportsHokkaidoKokudoSticker: boolean;
 };

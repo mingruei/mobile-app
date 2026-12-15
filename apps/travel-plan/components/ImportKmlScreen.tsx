@@ -12,11 +12,15 @@ import type { Trip } from '../types/trip';
 import { colors, fonts } from '../theme';
 import { applyKmlPlaceAssignments } from '../utils/applyKmlItineraryPlan';
 import { formatDisplayDate } from '../utils/formatTime';
-import { planningDayAnchors } from '../utils/itineraryGeoAssign';
+import {
+  assignPlacesToDaysByTimeBudget,
+  planningDayAnchors,
+} from '../utils/itineraryGeoAssign';
 import {
   isAssignedDayIndex,
   type PlaceDayAssignment,
 } from '../utils/kmlItineraryPlan';
+import { heuristicDwellMinutes } from '../utils/dwellEstimate';
 import { MAP_PENDING_COLOR } from '../utils/mapDayColors';
 import {
   KML_IMPORT_MAX_PLACES,
@@ -246,6 +250,20 @@ export function ImportKmlScreen({ trip, onBack, onApplyTrip }: ImportKmlScreenPr
     setAssignments((current) => current.map(() => 'pending'));
   };
 
+  const handleAutoTimePack = () => {
+    if (placeRefs.length === 0) return;
+    const result = assignPlacesToDaysByTimeBudget(trip, placeRefs, {
+      dayBudgetMinutes: 600,
+      driveEstimate: { speedKmh: 40, bufferRatio: 0.1 },
+    });
+    setAssignments(result.assignments);
+    setSelectedPlaceIndex(null);
+    Alert.alert(
+      '已依時間預算分派',
+      `各日 ${result.assignments.filter((a) => typeof a === 'number').length} 個；備用地點 ${result.pendingPlaceIndexes.length} 個（超過當日負載或離走廊太遠）。可再手動調整後套用。`,
+    );
+  };
+
   const handleApply = () => {
     if (phase === 'applying') return;
     if (keepCount === 0) {
@@ -273,10 +291,17 @@ export function ImportKmlScreen({ trip, onBack, onApplyTrip }: ImportKmlScreenPr
             setPhase('applying');
             void (async () => {
               try {
+                const dwellMinutesByIndex = new Map(
+                  placeRefs.map((place, placeIndex) => [
+                    placeIndex,
+                    heuristicDwellMinutes(place.label),
+                  ]),
+                );
                 const nextTrip = applyKmlPlaceAssignments(
                   trip,
                   placeRefs,
                   assignments,
+                  { dwellMinutesByIndex },
                 );
                 await onApplyTrip(nextTrip);
                 Alert.alert(
@@ -364,9 +389,18 @@ export function ImportKmlScreen({ trip, onBack, onApplyTrip }: ImportKmlScreenPr
               指定景點（Day {assignedCount} · ？{pendingCount} · 捨棄 {discardedCount}）
             </Text>
             <View style={styles.bulkRow}>
+              <SecondaryButton
+                label="依時間自動分派"
+                onPress={handleAutoTimePack}
+                disabled={phase === 'applying'}
+              />
               <SecondaryButton label="全部備用地點" onPress={handlePendingAll} />
               <SecondaryButton label="全部捨棄" onPress={handleDiscardAll} />
             </View>
+            <Hint>
+              「依時間自動分派」依住宿走廊＋停留啟發式＋交通估算（含 +10% buffer）塞進每日 10
+              小時預算；塞不下的進備用地點，可再手動改。
+            </Hint>
             {kmlPlaces.map((place, placeIndex) => {
               const selected = assignments[placeIndex];
               const focused = selectedPlaceIndex === placeIndex;

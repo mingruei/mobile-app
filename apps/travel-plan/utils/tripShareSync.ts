@@ -30,7 +30,18 @@ export type TripShareUploadOptions = {
   stableChecksum?: string | null;
   /** When true (or settings on), expire at end of trip endDate instead of +72h. */
   cloudSync?: boolean;
+  /**
+   * When true, publish the provided local trip even if a cloud copy already exists.
+   * Explicit「立即同步」and post-merge upload set this. Re-sharing an existing
+   * checksum must leave this unset so a stale local copy cannot clobber cloud.
+   */
+  publishLocalPayload?: boolean;
 };
+
+export function isMissingTripShareError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return message.includes('找不到此分享碼');
+}
 
 export function computeTripShareExpiredDt(
   from: Date = new Date(),
@@ -112,31 +123,19 @@ function parseSharedTripPayload(payload: unknown, checksum: string): Trip {
   return withShareRemoteId(trip, checksum);
 }
 
-/**
- * Upload / re-share one trip JSON.
- * With cloud sync, TTL runs until trip endDate EOD; stableChecksum keeps the link.
- */
-export async function uploadTripShare(
-  trip: Trip,
-  options?: TripShareUploadOptions,
-): Promise<TripShareUploadResult> {
+async function publishTripSharePayload(args: {
+  checksum: string;
+  tripId: string;
+  payload: unknown;
+  ttlHours: number;
+}): Promise<TripShareUploadResult> {
   const client = await requireSystemSupabase();
   const { userId } = await ensureSupabaseSession();
-  const cloudSync = options?.cloudSync ?? isShareCloudSyncEnabled();
-  const payload = buildTripSharePayload(trip);
-  const contentChecksum = await checksumTripSharePayload(payload);
-  const stable = options?.stableChecksum?.trim() || trip.syncMeta?.remoteId?.trim() || '';
-  const checksum =
-    cloudSync && stable.length === 64
-      ? stable.toLowerCase()
-      : contentChecksum;
-  const ttlHours = resolveTripShareTtlHours(trip, cloudSync);
-
   const { data, error } = await client.rpc('publish_trip_share', {
-    p_checksum: checksum,
-    p_trip_id: trip.id,
-    p_payload: payload,
-    p_ttl_hours: ttlHours,
+    p_checksum: args.checksum,
+    p_trip_id: args.tripId,
+    p_payload: args.payload,
+    p_ttl_hours: args.ttlHours,
   });
   if (error) {
     const hint = /ambiguous/i.test(error.message)
@@ -149,14 +148,61 @@ export async function uploadTripShare(
   const expiredDt =
     typeof row?.expired_dt === 'string'
       ? row.expired_dt
-      : computeTripShareExpiredDt(new Date(), ttlHours);
+      : computeTripShareExpiredDt(new Date(), args.ttlHours);
 
   return {
-    checksum,
-    tripId: trip.id,
+    checksum: args.checksum,
+    tripId: args.tripId,
     uploaderId: typeof row?.uploader_id === 'string' ? row.uploader_id : userId,
     expiredDt,
   };
+}
+
+/**
+ * Upload / re-share one trip JSON.
+ * With cloud sync, TTL runs until trip endDate EOD; stableChecksum keeps the link.
+ * Re-sharing an existing checksum refreshes TTL from the cloud copy unless
+ * `publishLocalPayload` is set (explicit sync / merge).
+ */
+export async function uploadTripShare(
+  trip: Trip,
+  options?: TripShareUploadOptions,
+): Promise<TripShareUploadResult> {
+  const cloudSync = options?.cloudSync ?? isShareCloudSyncEnabled();
+  const payload = buildTripSharePayload(trip);
+  const contentChecksum = await checksumTripSharePayload(payload);
+  const stable = options?.stableChecksum?.trim() || trip.syncMeta?.remoteId?.trim() || '';
+  const checksum =
+    cloudSync && stable.length === 64
+      ? stable.toLowerCase()
+      : contentChecksum;
+  const ttlHours = resolveTripShareTtlHours(trip, cloudSync);
+  const refreshExistingOnly =
+    cloudSync && stable.length === 64 && options?.publishLocalPayload !== true;
+
+  if (refreshExistingOnly) {
+    try {
+      const existing = await downloadTripShareDetails(checksum);
+      return await publishTripSharePayload({
+        checksum,
+        tripId: existing.trip.id,
+        payload: existing.payload,
+        ttlHours,
+      });
+    } catch (error) {
+      if (!isMissingTripShareError(error)) {
+        throw error;
+      }
+      // Share expired or was removed: restore from this device's copy.
+    }
+  }
+
+  return publishTripSharePayload({
+    checksum,
+    tripId: trip.id,
+    payload,
+    ttlHours,
+  });
 }
 
 export type TripShareRemoteSource = 'this_device' | 'other_device' | 'unknown';
@@ -169,6 +215,8 @@ export type DownloadedTripShare = {
   remoteSource: TripShareRemoteSource;
   createdAt: string | null;
   expiredDt: string | null;
+  /** Raw cloud JSON so a TTL refresh can republish without rewriting parsed defaults. */
+  payload: unknown;
 };
 
 export function classifyTripShareRemoteSource(
@@ -245,6 +293,7 @@ export async function downloadTripShareDetails(
     remoteSource: classifyTripShareRemoteSource(uploaderId, session?.userId),
     createdAt: typeof row.created_at === 'string' ? row.created_at : null,
     expiredDt: typeof row.expired_dt === 'string' ? row.expired_dt : null,
+    payload: row.payload,
   };
 }
 
@@ -335,6 +384,7 @@ export async function mergeAndPushSharedTrip(
       await uploadTripShare(stampedLocal, {
         stableChecksum: checksum,
         cloudSync: true,
+        publishLocalPayload: true,
       });
       return { status: 'ok', trip: stampedLocal, changed: false };
     }
@@ -350,13 +400,18 @@ export async function mergeAndPushSharedTrip(
         remoteSource: details.remoteSource,
       };
     }
-  } catch {
-    // Offline: still try to upload local below.
+  } catch (error) {
+    // Recreate only when the share is gone. A failed download must not
+    // overwrite a newer cloud copy with this device's local trip.
+    if (!isMissingTripShareError(error)) {
+      throw error;
+    }
   }
 
   await uploadTripShare(stampedLocal, {
     stableChecksum: checksum,
     cloudSync: true,
+    publishLocalPayload: true,
   });
   return { status: 'ok', trip: stampedLocal, changed: false };
 }
@@ -372,6 +427,7 @@ export async function applyResolvedSharedTrip(
     await uploadTripShare(stamped, {
       stableChecksum: checksum,
       cloudSync: true,
+      publishLocalPayload: true,
     });
   }
   return stamped;

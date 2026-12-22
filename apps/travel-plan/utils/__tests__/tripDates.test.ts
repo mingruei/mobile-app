@@ -1,4 +1,4 @@
-import { emptyFlight, createTrip, createTripDay } from '../tripFactory';
+import { emptyFlight, createTrip, createTripDay, createDayStop } from '../tripFactory';
 import {
   applyOutboundFlightDates,
   applyReturnFlightDates,
@@ -37,6 +37,50 @@ describe('tripDates', () => {
     expect(synced[0]?.id).toBe(existing[0]?.id);
     expect(synced[0]?.startTime).toBe('09:00');
     expect(synced[2]?.stops).toEqual([]);
+  });
+
+  it('uses the departure airport calendar date, not the phone timezone', () => {
+    // 2026-12-05 18:00 America/Los_Angeles == 2026-12-06 10:00 Asia/Taipei.
+    expect(dateOnlyFromIso('2026-12-06T02:00:00.000Z', 'America/Los_Angeles')).toBe(
+      '2026-12-05',
+    );
+    // 2026-12-01 00:30 Asia/Tokyo == 2026-11-30 23:30 Asia/Taipei.
+    expect(dateOnlyFromIso('2026-11-30T15:30:00.000Z', 'Asia/Tokyo')).toBe('2026-12-01');
+  });
+
+  it('does not drop itinerary days when a US evening flight is saved on a Taipei phone', () => {
+    let trip = createTrip('LA');
+    trip = applyTripDateRange(trip, '2026-12-05', '2026-12-10');
+    trip.days = trip.days.map((day) => ({
+      ...day,
+      stops: [
+        createDayStop(
+          {
+            placeId: `place-${day.date}`,
+            label: `Stop ${day.date}`,
+            latitude: 34.05,
+            longitude: -118.25,
+          },
+          { id: `stop-${day.date}` },
+        ),
+      ],
+    }));
+    const flight = emptyFlight();
+    flight.departureAt = '2026-12-06T02:00:00.000Z';
+    flight.departureTimeZone = 'America/Los_Angeles';
+
+    const next = applyOutboundFlightDates(trip, flight);
+    expect(next.startDate).toBe('2026-12-05');
+    expect(next.endDate).toBe('2026-12-10');
+    expect(next.days.map((day) => day.date)).toEqual([
+      '2026-12-05',
+      '2026-12-06',
+      '2026-12-07',
+      '2026-12-08',
+      '2026-12-09',
+      '2026-12-10',
+    ]);
+    expect(next.days[0]?.stops).toHaveLength(1);
   });
 
   it('sets start from outbound flight and expands days', () => {

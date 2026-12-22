@@ -7,10 +7,39 @@ import {
 import { annotateChecklistMedicineForTripDays } from './preTripChecklistStorage';
 import { createTripDay } from './tripFactory';
 
-/** Local calendar date (YYYY-MM-DD) from an ISO instant. */
-export function dateOnlyFromIso(iso: string | null | undefined): string | null {
+/**
+ * Calendar date (YYYY-MM-DD) from an ISO instant.
+ * When `timeZone` is an IANA zone (airport local), that zone's civil date is used
+ * so a Taipei phone does not shift a US evening / Japan midnight departure by a day.
+ */
+export function dateOnlyFromIso(
+  iso: string | null | undefined,
+  timeZone?: string | null,
+): string | null {
   const date = parseIsoDate(iso);
-  return date ? toDateOnlyString(date) : null;
+  if (!date) {
+    return null;
+  }
+  const zone = timeZone?.trim();
+  if (zone) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: zone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(date);
+      const year = parts.find((part) => part.type === 'year')?.value;
+      const month = parts.find((part) => part.type === 'month')?.value;
+      const day = parts.find((part) => part.type === 'day')?.value;
+      if (year && month && day) {
+        return `${year}-${month}-${day}`;
+      }
+    } catch {
+      // Invalid IANA zone — fall back to the device calendar date.
+    }
+  }
+  return toDateOnlyString(date);
 }
 
 export function normalizeTripDateRange(
@@ -86,7 +115,7 @@ export function applyTripDateRange(trip: Trip, startDate: string, endDate: strin
  * Extends endDate when needed so the range stays valid.
  */
 export function applyOutboundFlightDates(trip: Trip, flight: FlightInfo): Trip {
-  const start = dateOnlyFromIso(flight.departureAt);
+  const start = dateOnlyFromIso(flight.departureAt, flight.departureTimeZone);
   if (!start) {
     return { ...trip, flight };
   }
@@ -99,7 +128,7 @@ export function applyOutboundFlightDates(trip: Trip, flight: FlightInfo): Trip {
  * Pulls startDate earlier when needed.
  */
 export function applyReturnFlightDates(trip: Trip, returnFlight: FlightInfo): Trip {
-  const end = dateOnlyFromIso(returnFlight.departureAt);
+  const end = dateOnlyFromIso(returnFlight.departureAt, returnFlight.departureTimeZone);
   if (!end) {
     return { ...trip, returnFlight };
   }

@@ -499,9 +499,9 @@ export function applyTripMergeChoices(
   const pick = (id: string): TripMergeSide => choices[id] ?? defaultSide;
 
   const title = pick('title') === 'remote' ? remote.title : local.title;
-  const startDate =
+  let startDate =
     pick('dates') === 'remote' ? remote.startDate : local.startDate;
-  const endDate = pick('dates') === 'remote' ? remote.endDate : local.endDate;
+  let endDate = pick('dates') === 'remote' ? remote.endDate : local.endDate;
 
   const dayCount = Math.max(local.days.length, remote.days.length);
   const days: TripDay[] = [];
@@ -516,13 +516,15 @@ export function applyTripMergeChoices(
     }
     if (!localDay && !remoteDay) continue;
     if (!localDay && remoteDay) {
-      if (pick(`day:${index}:whole`) === 'remote') {
+      // Keep the cloud-only day unless the user explicitly chose the empty local side.
+      if (choices[`day:${index}:whole`] !== 'local') {
         days.push(remoteDay);
       }
       continue;
     }
     if (localDay && !remoteDay) {
-      if (pick(`day:${index}:whole`) === 'local') {
+      // Keep the local-only day unless the user explicitly chose the empty remote side.
+      if (choices[`day:${index}:whole`] !== 'remote') {
         days.push(localDay);
       }
       continue;
@@ -547,6 +549,19 @@ export function applyTripMergeChoices(
       legs: stopsSrc.legs,
       legTravelModes: stopsSrc.legTravelModes,
     });
+  }
+
+  // Keep the trip range wide enough for every retained day so a later date
+  // edit does not drop a cloud-only or local-only day that merge preserved.
+  const keptDates = days
+    .map((day) => day.date)
+    .filter((date) => date.length > 0)
+    .sort();
+  if (keptDates.length > 0) {
+    const first = keptDates[0]!;
+    const last = keptDates[keptDates.length - 1]!;
+    if (!startDate || first < startDate) startDate = first;
+    if (!endDate || last > endDate) endDate = last;
   }
 
   const checksum = local.syncMeta?.remoteId || remote.syncMeta?.remoteId;
@@ -592,9 +607,24 @@ export function applyTripMergeChoices(
 export function defaultMergeChoices(
   diffs: readonly TripMergeDiffItem[],
   preferred: TripMergeSide,
+  trips?: { local: Pick<Trip, 'days'>; remote: Pick<Trip, 'days'> },
 ): Record<string, TripMergeSide> {
   const choices: Record<string, TripMergeSide> = {};
   for (const diff of diffs) {
+    const whole = /^day:(\d+):whole$/.exec(diff.id);
+    if (whole && trips) {
+      const index = Number(whole[1]);
+      const hasLocal = trips.local.days[index] != null;
+      const hasRemote = trips.remote.days[index] != null;
+      if (hasLocal && !hasRemote) {
+        choices[diff.id] = 'local';
+        continue;
+      }
+      if (!hasLocal && hasRemote) {
+        choices[diff.id] = 'remote';
+        continue;
+      }
+    }
     choices[diff.id] = preferred;
   }
   return choices;

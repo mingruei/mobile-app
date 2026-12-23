@@ -44,7 +44,7 @@ export function TripMergeResolveScreen({
 }: TripMergeResolveScreenProps) {
   const preferred: TripMergeSide = mode === 'pull' ? 'remote' : 'local';
   const [choices, setChoices] = useState<Record<string, TripMergeSide>>(() =>
-    defaultMergeChoices(diffs, preferred),
+    defaultMergeChoices(diffs, preferred, { local, remote }),
   );
 
   const grouped = useMemo(() => {

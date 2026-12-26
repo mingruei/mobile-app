@@ -13,6 +13,7 @@ import { canonicalizeJson } from './tripShareChecksum';
 import { formatDisplayDate } from './formatTime';
 import { transferModeLabel } from './transferMode';
 import { itineraryTravelModeLabel } from './legTravelMode';
+import { syncDaysToDateRange } from './tripDates';
 
 export type TripMergeSide = 'local' | 'remote';
 
@@ -229,6 +230,28 @@ function summarizeDayMeta(day: TripDay): string {
     .join(' · ');
 }
 
+/** First day wins when a trip somehow stores the same calendar date twice. */
+function daysByDate(days: readonly TripDay[]): Map<string, TripDay> {
+  const byDate = new Map<string, TripDay>();
+  for (const day of days) {
+    if (!byDate.has(day.date)) {
+      byDate.set(day.date, day);
+    }
+  }
+  return byDate;
+}
+
+function unionSortedDates(
+  localDays: readonly TripDay[],
+  remoteDays: readonly TripDay[],
+): string[] {
+  return [...new Set([...localDays.map((day) => day.date), ...remoteDays.map((day) => day.date)])].sort();
+}
+
+function dayMergeId(date: string, part: 'whole' | 'meta' | 'lodging' | 'stops'): string {
+  return `day:${date}:${part}`;
+}
+
 function pushDiff(
   out: TripMergeDiffItem[],
   item: TripMergeDiffItem,
@@ -386,17 +409,18 @@ export function buildTripMergeDiffs(local: Trip, remote: Trip): TripMergeDiffIte
 
   const localDays = local.days ?? [];
   const remoteDays = remote.days ?? [];
-  const dayCount = Math.max(localDays.length, remoteDays.length);
+  const localByDate = daysByDate(localDays);
+  const remoteByDate = daysByDate(remoteDays);
 
-  for (let index = 0; index < dayCount; index += 1) {
-    const localDay = localDays[index];
-    const remoteDay = remoteDays[index];
-    const dayLabel = `Day ${index + 1}`;
+  for (const date of unionSortedDates(localDays, remoteDays)) {
+    const localDay = localByDate.get(date);
+    const remoteDay = remoteByDate.get(date);
+    const dayLabel = formatDisplayDate(date);
     const section = '每日行程';
 
     if (!localDay && remoteDay) {
       diffs.push({
-        id: `day:${index}:whole`,
+        id: dayMergeId(date, 'whole'),
         section,
         label: `${dayLabel}（僅雲端有）`,
         localSummary: '（無此日）',
@@ -410,7 +434,7 @@ export function buildTripMergeDiffs(local: Trip, remote: Trip): TripMergeDiffIte
     }
     if (localDay && !remoteDay) {
       diffs.push({
-        id: `day:${index}:whole`,
+        id: dayMergeId(date, 'whole'),
         section,
         label: `${dayLabel}（僅本機有）`,
         localSummary: [
@@ -427,7 +451,7 @@ export function buildTripMergeDiffs(local: Trip, remote: Trip): TripMergeDiffIte
     pushDiff(
       diffs,
       {
-        id: `day:${index}:meta`,
+        id: dayMergeId(date, 'meta'),
         section,
         label: `${dayLabel} 日期／出發`,
         localSummary: summarizeDayMeta(localDay),
@@ -448,7 +472,7 @@ export function buildTripMergeDiffs(local: Trip, remote: Trip): TripMergeDiffIte
     pushDiff(
       diffs,
       {
-        id: `day:${index}:lodging`,
+        id: dayMergeId(date, 'lodging'),
         section,
         label: `${dayLabel} 住宿`,
         localSummary: placeLabel(localDay.lodgingPlace),
@@ -463,7 +487,7 @@ export function buildTripMergeDiffs(local: Trip, remote: Trip): TripMergeDiffIte
       pushDiff(
         diffs,
         {
-          id: `day:${index}:stops`,
+          id: dayMergeId(date, 'stops'),
           section,
           label: `${dayLabel} 景點`,
           localSummary: stops.localSummary,
@@ -503,12 +527,13 @@ export function applyTripMergeChoices(
     pick('dates') === 'remote' ? remote.startDate : local.startDate;
   const endDate = pick('dates') === 'remote' ? remote.endDate : local.endDate;
 
-  const dayCount = Math.max(local.days.length, remote.days.length);
+  const localByDate = daysByDate(local.days);
+  const remoteByDate = daysByDate(remote.days);
   const days: TripDay[] = [];
-  for (let index = 0; index < dayCount; index += 1) {
-    const localDay = local.days[index];
-    const remoteDay = remote.days[index];
-    const whole = choices[`day:${index}:whole`];
+  for (const date of unionSortedDates(local.days, remote.days)) {
+    const localDay = localByDate.get(date);
+    const remoteDay = remoteByDate.get(date);
+    const whole = choices[dayMergeId(date, 'whole')];
     if (whole) {
       const chosen = pickDaySlice(localDay, remoteDay, whole);
       if (chosen) days.push(chosen);
@@ -516,22 +541,22 @@ export function applyTripMergeChoices(
     }
     if (!localDay && !remoteDay) continue;
     if (!localDay && remoteDay) {
-      if (pick(`day:${index}:whole`) === 'remote') {
+      if (pick(dayMergeId(date, 'whole')) === 'remote') {
         days.push(remoteDay);
       }
       continue;
     }
     if (localDay && !remoteDay) {
-      if (pick(`day:${index}:whole`) === 'local') {
+      if (pick(dayMergeId(date, 'whole')) === 'local') {
         days.push(localDay);
       }
       continue;
     }
     if (!localDay || !remoteDay) continue;
 
-    const metaSide = pick(`day:${index}:meta`);
-    const lodgingSide = pick(`day:${index}:lodging`);
-    const stopsSide = pick(`day:${index}:stops`);
+    const metaSide = pick(dayMergeId(date, 'meta'));
+    const lodgingSide = pick(dayMergeId(date, 'lodging'));
+    const stopsSide = pick(dayMergeId(date, 'stops'));
     const metaSrc = metaSide === 'remote' ? remoteDay : localDay;
     const lodgingSrc = lodgingSide === 'remote' ? remoteDay : localDay;
     const stopsSrc = stopsSide === 'remote' ? remoteDay : localDay;
@@ -539,7 +564,7 @@ export function applyTripMergeChoices(
     days.push({
       ...localDay,
       id: localDay.id || remoteDay.id,
-      date: metaSrc.date,
+      date,
       startTime: metaSrc.startTime,
       avoidTolls: metaSrc.avoidTolls,
       lodgingPlace: lodgingSrc.lodgingPlace,
@@ -549,13 +574,24 @@ export function applyTripMergeChoices(
     });
   }
 
+  const retainedDates = days.map((day) => day.date).sort();
+  const rangeStart =
+    retainedDates.length > 0 && retainedDates[0]! < startDate
+      ? retainedDates[0]!
+      : startDate;
+  const rangeEnd =
+    retainedDates.length > 0 && retainedDates[retainedDates.length - 1]! > endDate
+      ? retainedDates[retainedDates.length - 1]!
+      : endDate;
+  const syncedDays = syncDaysToDateRange(days, rangeStart, rangeEnd);
+
   const checksum = local.syncMeta?.remoteId || remote.syncMeta?.remoteId;
 
   return {
     ...local,
     title,
-    startDate,
-    endDate,
+    startDate: rangeStart,
+    endDate: rangeEnd,
     transferToAirport:
       pick('transferToAirport') === 'remote'
         ? remote.transferToAirport
@@ -577,7 +613,7 @@ export function applyTripMergeChoices(
       pick('shoppingList') === 'remote'
         ? remote.shoppingList ?? []
         : local.shoppingList ?? [],
-    days,
+    days: syncedDays,
     // Keep device-local fields from local.
     preTripChecklist: local.preTripChecklist,
     journeyActive: local.journeyActive,

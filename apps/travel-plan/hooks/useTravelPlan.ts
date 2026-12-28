@@ -1061,6 +1061,7 @@ export function useTravelPlan() {
     replaceTripsData,
     checkSharedTripsCloudUpdates,
     pendingTripMerge,
+    openTripMergeResolve,
     resolvePendingTripMerge,
     cancelPendingTripMerge,
     syncSharedTripNow,

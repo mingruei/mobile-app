@@ -21,7 +21,7 @@ type TripListScreenProps = {
   onAdd: () => void;
   onOpen: (tripId: string) => void;
   onOpenSettings: () => void;
-  onDownloadShare?: (checksum: string) => Promise<void>;
+  onDownloadShare?: (checksum: string) => Promise<'added' | 'unchanged' | 'needs_resolve' | void>;
 };
 
 export function TripListScreen({
@@ -73,9 +73,11 @@ export function TripListScreen({
                 void (async () => {
                   setDownloadBusy(true);
                   try {
-                    await onDownloadShare(checksumDraft);
+                    const status = await onDownloadShare(checksumDraft);
                     setChecksumDraft('');
-                    Alert.alert('已下載', '行程已加入本機列表。');
+                    if (status !== 'needs_resolve') {
+                      Alert.alert('已下載', '行程已加入本機列表。');
+                    }
                   } catch (error) {
                     const message = error instanceof Error ? error.message : '下載失敗';
                     Alert.alert('無法下載', message);

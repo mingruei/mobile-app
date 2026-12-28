@@ -60,9 +60,30 @@ function TravelPlanApp() {
   const tripsRef = useRef(app.trips);
   const replaceTripsDataRef = useRef(app.replaceTripsData);
   const setScreenRef = useRef(app.setScreen);
+  const openTripMergeResolveRef = useRef(app.openTripMergeResolve);
   tripsRef.current = app.trips;
   replaceTripsDataRef.current = app.replaceTripsData;
   setScreenRef.current = app.setScreen;
+  openTripMergeResolveRef.current = app.openTripMergeResolve;
+
+  const applyDownloadedShare = async (checksum: string) => {
+    const { downloadTripShareDetails, applyDownloadedTripShare } = await import(
+      './utils/tripShareSync'
+    );
+    const details = await downloadTripShareDetails(checksum);
+    const result = applyDownloadedTripShare(tripsRef.current, details);
+    if (result.status === 'needs_resolve') {
+      const stamped = tripsRef.current.map((trip) =>
+        trip.id === result.local.id ? result.local : trip,
+      );
+      await replaceTripsDataRef.current(stamped);
+      openTripMergeResolveRef.current(result);
+      return result.status;
+    }
+    await replaceTripsDataRef.current(result.trips);
+    setScreenRef.current({ name: 'trip', tripId: result.trip.id });
+    return result.status;
+  };
 
   useEffect(() => {
     if (!app.ready || !apiAccessReady) return;
@@ -81,12 +102,10 @@ function TravelPlanApp() {
       lastHandledShareUrl.current = url;
       shareLinkInFlight.current = true;
       try {
-        const { downloadTripShare } = await import('./utils/tripShareSync');
-        const { mergeTripsForSync } = await import('./utils/tripSync');
-        const trip = await downloadTripShare(checksum);
-        await replaceTripsDataRef.current(mergeTripsForSync(tripsRef.current, [trip]));
-        setScreenRef.current({ name: 'trip', tripId: trip.id });
-        Alert.alert('已下載分享行程', `「${trip.title || '未命名行程'}」已加入本機。`);
+        const status = await applyDownloadedShare(checksum);
+        if (status === 'added') {
+          Alert.alert('已下載分享行程', '分享行程已加入本機。');
+        }
       } catch (error) {
         lastHandledShareUrl.current = null;
         const message = error instanceof Error ? error.message : '下載失敗';
@@ -150,13 +169,7 @@ function TravelPlanApp() {
       onAdd={() => void app.createNewTrip()}
       onOpen={(tripId) => app.setScreen({ name: 'trip', tripId })}
       onOpenSettings={() => app.setScreen({ name: 'settings' })}
-      onDownloadShare={async (checksum) => {
-        const { downloadTripShare } = await import('./utils/tripShareSync');
-        const { mergeTripsForSync } = await import('./utils/tripSync');
-        const trip = await downloadTripShare(checksum);
-        await app.replaceTripsData(mergeTripsForSync(app.trips, [trip]));
-        app.setScreen({ name: 'trip', tripId: trip.id });
-      }}
+      onDownloadShare={async (checksum) => applyDownloadedShare(checksum)}
     />
   );
 

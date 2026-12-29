@@ -3,6 +3,8 @@ import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { Platform, Share } from 'react-native';
 
+import { awaitShareUi } from './waitForShareUi';
+
 import type { Trip } from '../types/trip';
 import {
   TripBackupError,
@@ -23,6 +25,8 @@ export {
   serializeTripBackup,
 } from './tripBackupFormat';
 
+export type TripBackupExportPhase = 'preparing' | 'sharing';
+
 function ensureFileUri(uri: string): string {
   if (uri.startsWith('file://') || uri.startsWith('content://')) {
     return uri;
@@ -30,7 +34,11 @@ function ensureFileUri(uri: string): string {
   return `file://${uri}`;
 }
 
-function writeBackupFile(payload: string, fileName: string): string {
+function yieldToUi(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function writeBackupFile(payload: string, fileName: string): Promise<string> {
   const exportDir = new Directory(Paths.cache, 'travel-plan-export');
   if (!exportDir.exists) {
     exportDir.create({ idempotent: true, intermediates: true });
@@ -41,7 +49,8 @@ function writeBackupFile(payload: string, fileName: string): string {
     file.delete();
   }
   file.create({ intermediates: true });
-  file.write(payload);
+  // File.write is async in Expo 58; sharing before it finishes can stall or share an empty file.
+  await file.write(payload);
 
   if (!file.exists) {
     throw new TripBackupError('無法寫入備份檔');
@@ -56,11 +65,13 @@ async function shareViaExpoSharing(uri: string): Promise<boolean> {
       return false;
     }
     await waitForNativePicker();
-    await Sharing.shareAsync(uri, {
-      mimeType: 'application/json',
-      UTI: 'public.json',
-      dialogTitle: '匯出旅伴 JSON',
-    });
+    await awaitShareUi(
+      Sharing.shareAsync(uri, {
+        mimeType: 'application/json',
+        UTI: 'public.json',
+        dialogTitle: '匯出旅伴 JSON',
+      }),
+    );
     return true;
   } catch {
     return false;
@@ -73,22 +84,34 @@ async function shareViaSystemShare(
   payload: string,
 ): Promise<void> {
   await waitForNativePicker();
-  if (Platform.OS === 'ios' && uri) {
-    await Share.share({ url: uri, title: fileName });
+  if (uri) {
+    await awaitShareUi(
+      Share.share(
+        Platform.OS === 'ios'
+          ? { url: uri, title: fileName }
+          : { url: uri, title: fileName, message: fileName },
+      ),
+    );
     return;
   }
-  await Share.share({
-    message: payload,
-    title: fileName,
-  });
+  await awaitShareUi(
+    Share.share({
+      message: payload,
+      title: fileName,
+    }),
+  );
 }
 
 export async function exportTripsBackup(
   trips: Trip[],
+  options?: { onProgress?: (phase: TripBackupExportPhase) => void },
 ): Promise<{ tripCount: number; fileName: string }> {
   if (trips.length === 0) {
     throw new TripBackupError('目前沒有行程可匯出');
   }
+
+  options?.onProgress?.('preparing');
+  await yieldToUi();
 
   const document = buildTripBackupDocument(trips);
   const payload = serializeTripBackup(document);
@@ -96,11 +119,14 @@ export async function exportTripsBackup(
 
   let uri: string | null = null;
   try {
-    uri = writeBackupFile(payload, fileName);
+    uri = await writeBackupFile(payload, fileName);
   } catch {
     // Native file-system may be missing until a rebuild; fall back to text share.
     uri = null;
   }
+
+  options?.onProgress?.('sharing');
+  await yieldToUi();
 
   if (uri) {
     const shared = await shareViaExpoSharing(uri);

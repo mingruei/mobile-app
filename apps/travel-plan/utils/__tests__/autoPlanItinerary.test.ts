@@ -32,5 +32,6 @@ describe('autoPlanItinerary', () => {
     expect(result.must.matched[0]?.label).toBe('府内城跡');
     expect(result.assignments[0]).toBe(0);
     expect(result.pendingPlaceIndexes).toContain(1);
+    expect(result.stays.length).toBeGreaterThan(0);
   });
 });

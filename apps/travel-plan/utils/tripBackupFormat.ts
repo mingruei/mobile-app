@@ -28,7 +28,8 @@ export function buildTripBackupDocument(trips: Trip[], now = new Date()): TripBa
 }
 
 export function serializeTripBackup(document: TripBackupDocument): string {
-  return `${JSON.stringify(document, null, 2)}\n`;
+  // Compact JSON keeps export fast even with many cached route legs.
+  return `${JSON.stringify(document)}\n`;
 }
 
 export function parseTripBackupJson(raw: string): Trip[] {

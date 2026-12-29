@@ -69,6 +69,7 @@ export function SettingsScreen({
 }: SettingsScreenProps) {
   const versionInfo = getAppVersionInfo();
   const [busy, setBusy] = useState<'export' | 'import' | 'keys' | 'cloud' | null>(null);
+  const [exportPhase, setExportPhase] = useState<'preparing' | 'sharing'>('preparing');
   const [homePlace, setHomePlace] = useState<PlaceRef | null>(null);
   const [homeReady, setHomeReady] = useState(false);
   const [shareCloudSyncEnabled, setShareCloudSyncEnabledState] = useState(false);
@@ -255,12 +256,15 @@ export function SettingsScreen({
       return;
     }
     setBusy('export');
+    setExportPhase('preparing');
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
     try {
-      const result = await exportTripsBackup(trips);
+      const result = await exportTripsBackup(trips, {
+        onProgress: setExportPhase,
+      });
       Alert.alert(
         '已匯出 JSON',
-        `已開啟分享面板（${result.tripCount} 筆／${result.fileName}）。可存到檔案、AirDrop 或傳到另一台再「匯入 JSON」。`,
+        `已匯出 ${result.tripCount} 筆／${result.fileName}。可在剛選的位置找到 JSON，之後用「匯入 JSON」還原。`,
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : '匯出失敗，請稍後再試';
@@ -529,7 +533,11 @@ export function SettingsScreen({
           <View style={styles.busyRow}>
             <ActivityIndicator color={colors.blue} />
             <Text style={styles.busyLabel}>
-              {busy === 'export' ? '正在準備 JSON 檔…' : '正在讀取 JSON…'}
+              {busy === 'export'
+                ? exportPhase === 'sharing'
+                  ? '請在分享面板選擇儲存位置…'
+                  : '正在準備 JSON 檔…'
+                : '正在讀取 JSON…'}
             </Text>
           </View>
         ) : null}

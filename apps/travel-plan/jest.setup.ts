@@ -107,7 +107,7 @@ jest.mock('expo-file-system', () => {
     create() {
       this.exists = true;
     }
-    write() {
+    async write() {
       this.exists = true;
     }
     copy(dest: { exists: boolean; uri: string }) {

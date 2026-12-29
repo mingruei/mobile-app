@@ -29,6 +29,7 @@ import { formatDisplayDate, formatHm } from '../utils/formatTime';
 import { LEG_TRAVEL_MODES, legTravelModeLabel } from '../utils/legTravelMode';
 import { colorForDayAssignment, MAP_ANCHOR_COLOR } from '../utils/mapDayColors';
 import { openGoogleMapsLeg } from '../utils/maps';
+import { hasRoundTripFlights } from '../utils/planningDayWindows';
 import { isReturnDepartureDay } from '../utils/returnAirport';
 import {
   formatShoppingItemInline,
@@ -47,12 +48,13 @@ import {
 import { DateTimeField } from './DateTimeField';
 import { MapRefBadge } from './MapRefBadge';
 import { OsmPlacesMap } from './OsmPlacesMap';
+import { PendingPlacesSection } from './PendingPlacesSection';
 import { PlaceSearchField } from './PlaceSearchField';
 import {
   StopReorderPositionPicker,
   StopReorderToggle,
 } from './StopReorderButtons';
-import { StopSwipeToDelete, type StopSwipeSide } from './StopSwipeToDelete';
+import { StopSwipeToDelete } from './StopSwipeToDelete';
 import { StopTransferDayModal } from './StopTransferDayModal';
 import { Text } from './typography';
 import type { StopTransferMode } from '../utils/transferStopBetweenDays';
@@ -100,6 +102,12 @@ type DayScreenProps = {
   onSetAvoidTolls: (avoidTolls: boolean) => void;
   onSetLegTravelMode: (legIndex: number, travelMode: LegTravelMode) => void;
   onRefreshLegs: (force?: boolean) => void;
+  onRemovePendingPlace: (pendingId: string) => void;
+  onMovePendingPlaceToDay: (
+    pendingId: string,
+    dayId: string,
+    insertIndex?: number,
+  ) => void;
 };
 
 function moveId(ids: readonly string[], from: number, to: number): string[] {
@@ -136,6 +144,8 @@ export function DayScreen({
   onSetAvoidTolls,
   onSetLegTravelMode,
   onRefreshLegs,
+  onRemovePendingPlace,
+  onMovePendingPlaceToDay,
 }: DayScreenProps) {
   const [addMode, setAddMode] = useState<'place' | 'time_block'>('place');
   const [newPlace, setNewPlace] = useState<PlaceRef | null>(null);
@@ -144,10 +154,7 @@ export function DayScreen({
   const [dwellText, setDwellText] = useState('60');
   const [addPlaceFieldKey, setAddPlaceFieldKey] = useState(0);
   const stopIdsKey = day.stops.map((stop) => stop.id).join('|');
-  const [openSwipe, setOpenSwipe] = useState<{
-    stopId: string;
-    side: StopSwipeSide;
-  } | null>(null);
+  const [openSwipeStopId, setOpenSwipeStopId] = useState<string | null>(null);
   const [transferPrompt, setTransferPrompt] = useState<{
     stopId: string;
     mode: StopTransferMode;
@@ -179,7 +186,7 @@ export function DayScreen({
   const SCROLL_TOP_PADDING = 24;
 
   useEffect(() => {
-    setOpenSwipe(null);
+    setOpenSwipeStopId(null);
     setTransferPrompt(null);
   }, [stopIdsKey]);
 
@@ -359,9 +366,15 @@ export function DayScreen({
           onChange={(startTime) => onSetMeta({ startTime })}
         />
         <Hint>
-          {dayIndex === 0 && trip.carRental.itineraryTravelMode === 'drive'
-            ? '未填開始時間時，使用租車取車時間作為起點。'
-            : '未填開始時間時，預設當日 09:00。'}
+          {dayIndex === 0 && hasRoundTripFlights(trip) && trip.flight.arrivalAt
+            ? '未填開始時間時，以來回航班的抵達時間加上離開機場所需時間為起點；若取車更晚則用取車時間。'
+            : dayIndex === 0 && trip.carRental.itineraryTravelMode === 'drive'
+              ? '未填開始時間時，使用租車取車時間作為起點。'
+              : isReturnDepartureDay(trip, dayIndex) &&
+                  hasRoundTripFlights(trip) &&
+                  (trip.returnFlight.checkInAt || trip.returnFlight.departureAt)
+                ? '最後一天會依回程報到／起飛時間預留前往機場的空檔。未填開始時間時，預設當日 09:00。'
+                : '未填開始時間時，預設當日 09:00。'}
         </Hint>
         <LabeledSwitch
           label="排除收費道路"
@@ -407,6 +420,18 @@ export function DayScreen({
           </>
         )}
       </Card>
+
+      {(trip.pendingPlaces ?? []).length > 0 ? (
+        <Card>
+          <PendingPlacesSection
+            pendingPlaces={trip.pendingPlaces ?? []}
+            days={trip.days}
+            currentDayId={day.id}
+            onRemove={onRemovePendingPlace}
+            onMoveToDay={onMovePendingPlaceToDay}
+          />
+        </Card>
+      ) : null}
 
       <Card>
         <Text style={styles.blockTitle}>新增站點</Text>
@@ -475,7 +500,7 @@ export function DayScreen({
           disabled={addMode === 'place' ? !newPlace : !blockTitle.trim()}
         />
         <Hint>
-          景點可點「序」選編號直接換位；向左滑刪除、向右滑可移動或複製到其他日期或「？ 備用地點」。住宿請在「當日住宿」設定。
+          景點可點「序」選編號直接換位；向左滑可移動、複製或刪除，也可移到其他日期或「？ 備用地點」。住宿請在「當日住宿」設定。
         </Hint>
         {dayIndex === 0 &&
         trip.carRental.itineraryTravelMode === 'drive' &&
@@ -677,21 +702,19 @@ export function DayScreen({
                 >
                   <StopSwipeToDelete
                     stopId={row.stopId}
-                    openSide={
-                      openSwipe?.stopId === row.stopId ? openSwipe.side : null
-                    }
-                    onOpen={(stopId, side) => setOpenSwipe({ stopId, side })}
+                    isOpen={openSwipeStopId === row.stopId}
+                    onOpen={setOpenSwipeStopId}
                     onClose={(stopId) =>
-                      setOpenSwipe((current) =>
-                        current?.stopId === stopId ? null : current,
+                      setOpenSwipeStopId((current) =>
+                        current === stopId ? null : current,
                       )
                     }
                     onDelete={(stopId) => {
-                      setOpenSwipe(null);
+                      setOpenSwipeStopId(null);
                       onRemoveStop(stopId);
                     }}
                     onMove={(stopId) => {
-                      setOpenSwipe(null);
+                      setOpenSwipeStopId(null);
                       setTransferPrompt({
                         stopId,
                         mode: 'move',
@@ -700,7 +723,7 @@ export function DayScreen({
                       });
                     }}
                     onCopy={(stopId) => {
-                      setOpenSwipe(null);
+                      setOpenSwipeStopId(null);
                       setTransferPrompt({
                         stopId,
                         mode: 'copy',
@@ -757,7 +780,7 @@ export function DayScreen({
                           抵達 {arrivalLabel}
                           {departureLabel ? ` · 離開 ${departureLabel}` : ''}
                           {` · 停留 ${row.dwellLabel}`}
-                          {' · 左滑刪除 · 右滑移動／複製'}
+                          {' · 左滑：移動／複製／刪除'}
                         </Text>
                         {isTimeBlock ? (
                           <>

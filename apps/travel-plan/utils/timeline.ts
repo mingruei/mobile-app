@@ -10,6 +10,10 @@ import { combineDateAndTime, formatDuration, formatDwell, formatHm, parseIsoDate
 import { defaultLegTravelMode } from './legTravelMode';
 import { isSameRoutePlace } from './refreshDayLegs';
 import {
+  ARRIVAL_AIRPORT_EXIT_MINUTES,
+  hasRoundTripFlights,
+} from './planningDayWindows';
+import {
   isReturnDepartureDay,
   resolveReturnAirportPlace,
   resolveReturnCheckInAt,
@@ -59,9 +63,23 @@ function resolveDayStart(trip: Trip, day: TripDay, dayIndex: number): Date | nul
   const explicit = combineDateAndTime(day.date, day.startTime);
   if (explicit) return explicit;
 
-  if (dayIndex === 0 && trip.carRental.itineraryTravelMode === 'drive') {
-    return parseIsoDate(trip.carRental.pickupAt);
+  const pickupAt =
+    dayIndex === 0 && trip.carRental.itineraryTravelMode === 'drive'
+      ? parseIsoDate(trip.carRental.pickupAt)
+      : null;
+
+  if (dayIndex === 0 && hasRoundTripFlights(trip) && trip.flight.arrivalAt) {
+    const arrival = parseIsoDate(trip.flight.arrivalAt);
+    if (arrival) {
+      const ready = new Date(
+        arrival.getTime() + ARRIVAL_AIRPORT_EXIT_MINUTES * 60_000,
+      );
+      if (pickupAt && pickupAt.getTime() > ready.getTime()) return pickupAt;
+      return ready;
+    }
   }
+
+  if (pickupAt) return pickupAt;
 
   return combineDateAndTime(day.date, '09:00');
 }

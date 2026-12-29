@@ -14,15 +14,19 @@ import { applyKmlPlaceAssignments } from '../utils/applyKmlItineraryPlan';
 import { autoPlanItinerary } from '../utils/autoPlanItinerary';
 import { heuristicDwellMinutes } from '../utils/dwellEstimate';
 import { formatDisplayDate } from '../utils/formatTime';
-import {
-  assignPlacesToDaysByTimeBudget,
-  planningDayAnchors,
-} from '../utils/itineraryGeoAssign';
+import { planningDayAnchors } from '../utils/itineraryGeoAssign';
 import {
   isAssignedDayIndex,
   type PlaceDayAssignment,
 } from '../utils/kmlItineraryPlan';
 import { KML_IMPORT_MAX_PLACES, sortPlaceRefsForTrip } from '../utils/kmlPlaces';
+import { formatMinutesHm } from '../utils/planningDayWindows';
+import {
+  applySuggestedStayAreasToTrip,
+  formatStayDayRange,
+  suggestedStayForDay,
+  type SuggestLodgingAreasResult,
+} from '../utils/suggestLodgingAreas';
 import {
   defaultAssignmentFromExistingSchedule,
   findKmlPlaceExistingSchedule,
@@ -92,6 +96,8 @@ export function ImportPlacesScreen({
     null,
   );
   const [error, setError] = useState<string | null>(null);
+  const [lodgingSuggestion, setLodgingSuggestion] =
+    useState<SuggestLodgingAreasResult | null>(null);
 
   const dayOptions = useMemo(
     () =>
@@ -161,8 +167,20 @@ export function ImportPlacesScreen({
         });
       }
     }
+    for (const stay of lodgingSuggestion?.stays ?? []) {
+      entries.push({
+        place: {
+          placeId: `area:${stay.areaLabel}`,
+          label: stay.areaLabel,
+          latitude: stay.centroid.latitude,
+          longitude: stay.centroid.longitude,
+        },
+        label: `建議住宿 · ${stay.areaLabel}`,
+        kind: 'lodging',
+      });
+    }
     return anchorsFromPlaces(entries);
-  }, [trip]);
+  }, [lodgingSuggestion, trip]);
 
   const assignedCount = assignments.filter((value) => isAssignedDayIndex(value)).length;
   const pendingCount = assignments.filter((value) => value === 'pending').length;
@@ -206,29 +224,16 @@ export function ImportPlacesScreen({
   };
 
   const handleDiscardAll = () => {
+    setLodgingSuggestion(null);
     setAssignments((current) => current.map(() => null));
   };
 
   const handlePendingAll = () => {
+    setLodgingSuggestion(null);
     setAssignments((current) => current.map(() => 'pending'));
   };
 
-  const handleAutoTimePack = () => {
-    if (placeRefs.length === 0) return;
-    const result = assignPlacesToDaysByTimeBudget(trip, placeRefs, {
-      dayBudgetMinutes: 600,
-      driveEstimate: { speedKmh: 40, bufferRatio: 0.1 },
-      mustVisitIndexes: mustIndexes,
-    });
-    setAssignments(result.assignments);
-    setSelectedPlaceIndex(null);
-    Alert.alert(
-      '已依時間預算分派',
-      `各日 ${result.assignments.filter((a) => typeof a === 'number').length} 個；備用地點 ${result.pendingPlaceIndexes.length} 個（超過當日負載或離走廊太遠）。可再手動調整後套用。`,
-    );
-  };
-
-  const handleSmartAutoPlan = () => {
+  const handlePlanItinerary = () => {
     if (placeRefs.length === 0) return;
     const patterns = [...mustIndexes]
       .map((i) => placeRefs[i]?.label)
@@ -239,16 +244,43 @@ export function ImportPlacesScreen({
       driveBufferRatio: 0.1,
       corridorMaxKm: 70,
     });
+    setLodgingSuggestion({
+      stays: result.stays,
+      assignments: result.assignments,
+      pendingPlaceIndexes: result.pendingPlaceIndexes,
+      dayWindows: result.dayWindows,
+    });
     setAssignments(result.assignments);
     setSelectedPlaceIndex(null);
+    const staySummary = result.stays
+      .map(
+        (stay) =>
+          `${formatStayDayRange(stay.nightDayIndexes)} 宿 ${stay.areaLabel}`,
+      )
+      .join('；');
+    const firstWindow = result.dayWindows[0];
+    const lastWindow = result.dayWindows[result.dayWindows.length - 1];
+    const flightHints = [
+      firstWindow?.constrainedBy === 'arrival' ||
+      firstWindow?.constrainedBy === 'arrival-and-return'
+        ? `Day 1 從 ${formatMinutesHm(firstWindow.startMinutes)} 起才排行程`
+        : null,
+      lastWindow?.constrainedBy === 'return' ||
+      lastWindow?.constrainedBy === 'arrival-and-return'
+        ? `最後一天須在 ${formatMinutesHm(lastWindow.endMinutes)} 前抵達機場`
+        : null,
+    ].filter(Boolean);
     Alert.alert(
-      '已智慧排程',
+      '已規劃行程',
       [
-        `群集 ${result.cluster.regions.length} 區`,
-        `必去 ${result.must.matched.length} 個`,
-        `各日 ${result.assignments.filter((a) => typeof a === 'number').length} 個`,
-        `備用地點 ${result.pendingPlaceIndexes.length} 個（離群／離走廊／超預算）`,
-      ].join('；') + '。可再手動調整後套用。',
+        staySummary || '尚未分出住宿區域',
+        ...flightHints,
+        `各日 ${result.assignments.filter((a) => typeof a === 'number').length} 個景點`,
+        `備用地點 ${result.pendingPlaceIndexes.length} 個`,
+        '先排每晚住宿一帶，再依住宿點安排當天景點。不會挑選飯店。可再手動調整後套用。',
+      ]
+        .filter(Boolean)
+        .join('\n'),
     );
   };
 
@@ -276,6 +308,9 @@ export function ImportPlacesScreen({
         assignedCount > 0 ? `加入各日 ${assignedCount} 個` : null,
         pendingCount > 0 ? `加入備用地點 ${pendingCount} 個` : null,
         discardedCount > 0 ? `捨棄 ${discardedCount} 個` : null,
+        lodgingSuggestion && lodgingSuggestion.stays.length > 0
+          ? '尚未設定飯店的日子會寫入建議住宿一帶'
+          : null,
         '會加在既有景點之後，不會覆蓋已排行程。確定？',
       ]
         .filter(Boolean)
@@ -294,17 +329,24 @@ export function ImportPlacesScreen({
                     heuristicDwellMinutes(place.label),
                   ]),
                 );
-                const nextTrip = applyKmlPlaceAssignments(
+                const assignedTrip = applyKmlPlaceAssignments(
                   trip,
                   placeRefs,
                   assignments,
                   { dwellMinutesByIndex },
                 );
+                const nextTrip =
+                  lodgingSuggestion && lodgingSuggestion.stays.length > 0
+                    ? applySuggestedStayAreasToTrip(
+                        assignedTrip,
+                        lodgingSuggestion.stays,
+                      )
+                    : assignedTrip;
                 await onApplyTrip(nextTrip);
                 Alert.alert(
                   '已套用',
                   pendingCount > 0
-                    ? '景點已加入；備用地點列在每日行程 Day 1 之前，路段計算中。'
+                    ? '景點已加入；備用地點可在每日行程的時間軸上方插入當天，路段計算中。'
                     : '景點已加入各日，路段時間計算中。',
                   [{ text: '完成', onPress: onBack }],
                 );
@@ -344,7 +386,7 @@ export function ImportPlacesScreen({
       <Card>
         <Text style={styles.sectionTitle}>地圖（OpenStreetMap）</Text>
         <Hint>
-          圓點＝清單景點（顏色＝指定日，橙＝備用地點，灰＝捨棄）；菱形＝住宿／機場錨點。點地圖或清單可互相對應選取。
+          圓點＝清單景點（顏色＝指定日，橙＝備用地點，灰＝捨棄）；菱形＝住宿／機場錨點，建議住宿區域也會以菱形標出。點地圖或清單可互相對應選取。
         </Hint>
         <OsmPlacesMap
           places={mapPlaces}
@@ -391,22 +433,54 @@ export function ImportPlacesScreen({
         </Text>
         <View style={styles.bulkRow}>
           <SecondaryButton
-            label="智慧排程"
-            onPress={handleSmartAutoPlan}
-            disabled={phase === 'applying'}
-          />
-          <SecondaryButton
-            label="依時間自動分派"
-            onPress={handleAutoTimePack}
+            label="行程規劃"
+            onPress={handlePlanItinerary}
             disabled={phase === 'applying'}
           />
           <SecondaryButton label="全部備用地點" onPress={handlePendingAll} />
           <SecondaryButton label="全部捨棄" onPress={handleDiscardAll} />
         </View>
         <Hint>
-          「智慧排程」＝區域群集＋走廊過濾＋必去優先＋時間預算。「依時間自動分派」只做走廊＋時間。點景點旁
+          「行程規劃」會一次完成：先依路線與旅遊天數排出每晚住宿一帶，再以住宿點安排每天景點。不會挑選飯店。已有來回航班時，第一天要等抵達並離開機場後才開始排，最後一天要在回程報到前結束。點景點旁
           ★ 標記必去（已選 {mustIndexes.size}）。塞不下的進備用地點，可再手動改。
         </Hint>
+        {lodgingSuggestion && lodgingSuggestion.stays.length > 0 ? (
+          <View style={styles.stayBlock}>
+            <Text style={styles.stayTitle}>住宿區域建議（尚未選飯店）</Text>
+            {lodgingSuggestion.stays.map((stay, index) => {
+              const nightRange = formatStayDayRange(stay.nightDayIndexes);
+              const visitRange = formatStayDayRange(stay.visitDayIndexes);
+              const placeNames = stay.placeIndexes
+                .map((placeIndex) => placeRefs[placeIndex]?.label)
+                .filter((label): label is string => Boolean(label));
+              return (
+                <View key={`${stay.areaLabel}-${index}`} style={styles.stayItem}>
+                  <Text style={styles.stayArea}>
+                    {index + 1}. {nightRange || visitRange} 宿 {stay.areaLabel}
+                    {stay.nightDayIndexes.length > 0
+                      ? ` · ${stay.nightDayIndexes.length} 晚`
+                      : ''}
+                  </Text>
+                  {visitRange && visitRange !== nightRange ? (
+                    <Text style={styles.muted}>遊覽 {visitRange}</Text>
+                  ) : null}
+                  <Text style={styles.placeLine}>
+                    {placeNames.length > 0 ? placeNames.join('、') : '（此段暫無分配景點）'}
+                  </Text>
+                </View>
+              );
+            })}
+            {lodgingSuggestion.pendingPlaceIndexes.length > 0 ? (
+              <Text style={styles.muted}>
+                未排入：
+                {lodgingSuggestion.pendingPlaceIndexes
+                  .map((placeIndex) => placeRefs[placeIndex]?.label)
+                  .filter(Boolean)
+                  .join('、')}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
         {placeRefs.map((place, placeIndex) => {
           const selected = assignments[placeIndex];
           const focused = selectedPlaceIndex === placeIndex;
@@ -569,22 +643,41 @@ export function ImportPlacesScreen({
             ))
           )}
         </View>
-        {previewByDay.map((day) => (
-          <View key={day.dayIndex} style={styles.dayBlock}>
-            <Text style={styles.dayTitle}>
-              {day.label} · {day.dateLabel}
-            </Text>
-            {day.places.length === 0 ? (
-              <Text style={styles.muted}>（無）</Text>
-            ) : (
-              day.places.map((item, index) => (
-                <Text key={item.placeIndex} style={styles.placeLine}>
-                  {index + 1}. {item.label}
-                </Text>
-              ))
-            )}
-          </View>
-        ))}
+        {previewByDay.map((day) => {
+          const stay = lodgingSuggestion
+            ? suggestedStayForDay(lodgingSuggestion.stays, day.dayIndex)
+            : null;
+          const overnight = stay?.nightDayIndexes.includes(day.dayIndex);
+          const window = lodgingSuggestion?.dayWindows[day.dayIndex];
+          const windowHint =
+            window && window.constrainedBy !== 'none'
+              ? window.budgetMinutes < 60
+                ? ' · 航班時間不足，當天以機場進出為主'
+                : ` · ${formatMinutesHm(window.startMinutes)}–${formatMinutesHm(window.endMinutes)} 可排行程`
+              : '';
+          return (
+            <View key={day.dayIndex} style={styles.dayBlock}>
+              <Text style={styles.dayTitle}>
+                {day.label} · {day.dateLabel}
+                {stay
+                  ? overnight
+                    ? ` · 建議住宿 ${stay.areaLabel}`
+                    : ` · ${stay.areaLabel}`
+                  : ''}
+                {windowHint}
+              </Text>
+              {day.places.length === 0 ? (
+                <Text style={styles.muted}>（無）</Text>
+              ) : (
+                day.places.map((item, index) => (
+                  <Text key={item.placeIndex} style={styles.placeLine}>
+                    {index + 1}. {item.label}
+                  </Text>
+                ))
+              )}
+            </View>
+          );
+        })}
         <PrimaryButton
           label={phase === 'applying' ? '套用中…' : '套用到行程'}
           onPress={handleApply}
@@ -760,6 +853,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     marginTop: 10,
+  },
+  stayBlock: {
+    marginTop: 12,
+    gap: 8,
+  },
+  stayTitle: {
+    fontSize: fonts.body,
+    fontWeight: '700',
+    color: colors.ink,
+  },
+  stayItem: {
+    gap: 4,
+    paddingBottom: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  stayArea: {
+    fontSize: fonts.body,
+    fontWeight: '700',
+    color: colors.blue,
   },
   dayBlock: {
     marginTop: 12,

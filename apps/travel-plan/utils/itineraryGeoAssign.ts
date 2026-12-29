@@ -9,6 +9,10 @@ import {
   DEFAULT_DAY_BUDGET_MINUTES,
   DEFAULT_DRIVE_BUFFER_RATIO,
 } from './dayLoadSummary';
+import {
+  MIN_SIGHTSEEING_MINUTES,
+  sightseeingBudgetMinutes,
+} from './planningDayWindows';
 import { estimateDwellsForLabels, heuristicDwellMinutes } from './dwellEstimate';
 import type {
   MultiDayItineraryPlan,
@@ -95,24 +99,104 @@ export function distanceToSegmentKm(
   return { distanceKm: Math.sqrt(dx * dx + dy * dy), t };
 }
 
+function tripPlanningStart(trip: Trip): PlaceRef | null {
+  const pickup = trip.carRental.pickupPlace ?? null;
+  if (hasCoords(pickup)) return pickup;
+  if (hasConfiguredOutboundFlight(trip)) {
+    const arrival = resolveOutboundArrivalAirportPlace(trip);
+    if (hasCoords(arrival)) return arrival;
+  }
+  return pickup;
+}
+
+function lastKnownLodging(trip: Trip): PlaceRef | null {
+  for (let i = trip.days.length - 1; i >= 0; i -= 1) {
+    const lodging = trip.days[i]?.lodgingPlace ?? null;
+    if (hasCoords(lodging)) return lodging;
+  }
+  return null;
+}
+
+function tripPlanningEnd(trip: Trip): PlaceRef | null {
+  if (trip.days.length > 0) {
+    const lastEnd = dayEndPlace(trip, trip.days.length - 1);
+    if (hasCoords(lastEnd)) return lastEnd;
+  }
+  return lastKnownLodging(trip) ?? tripPlanningStart(trip);
+}
+
 /**
  * Day corridor for AI / geo planning:
  * - Day 0 start: rental pickup, else outbound arrival airport, else dayStartPlace
  * - Other days: previous lodging (dayStartPlace)
  * - End: lodging or return airport (dayEndPlace)
+ * Missing lodging is filled from the nearest known hotel / trip endpoints so
+ * days without a hotel still receive a usable start→end corridor.
  */
 export function planningDayAnchors(trip: Trip): PlanningDayAnchor[] {
-  return trip.days.map((day, dayIndex) => {
+  const raw = trip.days.map((day, dayIndex) => {
     let start = dayStartPlace(trip, dayIndex);
     if (dayIndex === 0 && !hasCoords(start) && hasConfiguredOutboundFlight(trip)) {
       const arrival = resolveOutboundArrivalAirportPlace(trip);
       if (arrival) start = arrival;
     }
-
     const end = dayEndPlace(trip, dayIndex);
+    return { day, dayIndex, start, end };
+  });
+
+  const fallbackStart = tripPlanningStart(trip);
+  const fallbackEnd = tripPlanningEnd(trip);
+
+  const starts: Array<PlaceRef | null> = raw.map((item) => item.start);
+  const ends: Array<PlaceRef | null> = raw.map((item) => item.end);
+
+  // Fill missing ends first: next booked hotel, otherwise stay at the last
+  // known base until the final day (do not drag every middle day to the airport).
+  for (let i = ends.length - 1; i >= 0; i -= 1) {
+    if (hasCoords(ends[i])) continue;
+    let upcoming: PlaceRef | null = null;
+    for (let j = i + 1; j < trip.days.length; j += 1) {
+      const lodging = trip.days[j]?.lodgingPlace ?? null;
+      if (hasCoords(lodging)) {
+        upcoming = lodging;
+        break;
+      }
+    }
+    if (upcoming) {
+      ends[i] = upcoming;
+      continue;
+    }
+    if (i === ends.length - 1) {
+      ends[i] = hasCoords(fallbackEnd) ? fallbackEnd : ends[i];
+      continue;
+    }
+    ends[i] = hasCoords(raw[i]?.start)
+      ? raw[i]!.start
+      : hasCoords(fallbackStart)
+        ? fallbackStart
+        : fallbackEnd;
+  }
+
+  // Then fill missing starts from the previous night's (filled) end.
+  for (let i = 0; i < starts.length; i += 1) {
+    if (hasCoords(starts[i])) continue;
+    if (i === 0) {
+      starts[i] = hasCoords(fallbackStart) ? fallbackStart : starts[i];
+      continue;
+    }
+    starts[i] = hasCoords(ends[i - 1])
+      ? ends[i - 1]
+      : hasCoords(starts[i - 1])
+        ? starts[i - 1]
+        : fallbackStart;
+  }
+
+  return raw.map((item, index) => {
+    const start = starts[index] ?? null;
+    const end = ends[index] ?? null;
     return {
-      dayIndex,
-      date: day.date,
+      dayIndex: item.dayIndex,
+      date: item.day.date,
       start,
       end,
       startLabel: start?.label ?? 'none',
@@ -134,7 +218,10 @@ function corridorScore(
     // Prefer places on/near the lodging–lodging (or airport–lodging) move that day.
     // Outside the segment still allowed but penalized.
     const outsidePenalty = t <= 0.02 || t >= 0.98 ? distanceKm * 0.15 : 0;
-    return { score: distanceKm + outsidePenalty, t };
+    // Penalize detours that send the day backward past the start or beyond the end.
+    const detourKm =
+      haversineKm(start, place) + haversineKm(place, end) - haversineKm(start, end);
+    return { score: distanceKm + outsidePenalty + Math.max(0, detourKm) * 0.45, t };
   }
   if (hasCoords(end)) {
     return { score: haversineKm(place, end), t: 1 };
@@ -314,8 +401,13 @@ export function assignPlacesToDaysByTimeBudget(
     return a.score - b.score;
   });
 
+  const budgetForDay = (dayIndex: number) =>
+    Math.min(dayBudgetMinutes, sightseeingBudgetMinutes(trip, dayIndex, dayBudgetMinutes));
+
   const canFit = (dayIndex: number, placeIndex: number): { ok: boolean; load: number } => {
     const current = dayStops.get(dayIndex) ?? [];
+    const budget = budgetForDay(dayIndex);
+    if (budget < MIN_SIGHTSEEING_MINUTES) return { ok: false, load: Infinity };
     if (current.length >= hardMaxStops) return { ok: false, load: Infinity };
     const next = [...current, placeIndex];
     const load = estimateDayLoadForIndexes(
@@ -326,21 +418,21 @@ export function assignPlacesToDaysByTimeBudget(
       dwellOf,
       driveEstimate,
     );
-    return { ok: load <= dayBudgetMinutes, load };
+    return { ok: load <= budget, load };
   };
 
-  const sameLodgingDays = (dayIndex: number): number[] => {
-    const end = anchors[dayIndex]?.end;
-    if (!end) return [dayIndex];
-    return anchors
-      .filter(
-        (a) =>
-          a.end &&
-          Math.abs(a.end.latitude - end.latitude) < 1e-4 &&
-          Math.abs(a.end.longitude - end.longitude) < 1e-4,
-      )
-      .map((a) => a.dayIndex);
-  };
+  const rankDaysForPlace = (place: PlaceRef) =>
+    anchors
+      .map((anchor) => {
+        const { score, t } = corridorScore(place, anchor.start, anchor.end);
+        const load = (dayStops.get(anchor.dayIndex) ?? []).length;
+        return { dayIndex: anchor.dayIndex, score, t, load };
+      })
+      .sort((a, b) => {
+        if (a.score !== b.score) return a.score - b.score;
+        if (a.load !== b.load) return a.load - b.load;
+        return a.dayIndex - b.dayIndex;
+      });
 
   for (const item of scored) {
     if (
@@ -351,20 +443,26 @@ export function assignPlacesToDaysByTimeBudget(
       continue; // stays pending
     }
 
-    let targetDay = item.dayIndex;
-    let fit = canFit(targetDay, item.placeIndex);
-    if (!fit.ok) {
-      const alternates = sameLodgingDays(item.dayIndex)
-        .map((d) => ({ dayIndex: d, fit: canFit(d, item.placeIndex) }))
-        .filter((x) => x.fit.ok)
-        .sort((a, b) => a.fit.load - b.fit.load);
-      if (alternates.length > 0) {
-        targetDay = alternates[0]!.dayIndex;
-        fit = alternates[0]!.fit;
-      } else if (!mustVisitIndexes.has(item.placeIndex)) {
-        continue; // pending
+    const place = places[item.placeIndex]!;
+    const ranked = rankDaysForPlace(place);
+    const bestScore = ranked[0]?.score ?? item.score;
+    const nearBest = ranked.filter((day) => day.score <= bestScore + 8);
+    const searchOrder = [
+      ...nearBest.sort((a, b) => a.load - b.load || a.score - b.score),
+      ...ranked.filter((day) => day.score > bestScore + 8),
+    ];
+
+    let targetDay: number | null = null;
+    for (const candidate of searchOrder) {
+      if (canFit(candidate.dayIndex, item.placeIndex).ok) {
+        targetDay = candidate.dayIndex;
+        break;
       }
-      // must-visit may exceed budget
+    }
+
+    if (targetDay == null) {
+      if (!mustVisitIndexes.has(item.placeIndex)) continue;
+      targetDay = ranked[0]?.dayIndex ?? item.dayIndex;
     }
 
     dayStops.get(targetDay)!.push(item.placeIndex);

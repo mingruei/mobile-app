@@ -754,10 +754,20 @@ export function useTravelPlan() {
   );
 
   const movePendingPlaceToDay = useCallback(
-    async (tripId: string, pendingId: string, toDayId: string) => {
+    async (
+      tripId: string,
+      pendingId: string,
+      toDayId: string,
+      insertIndex?: number,
+    ) => {
       const trip = tripsRef.current.find((item) => item.id === tripId);
       if (!trip) return;
-      const nextTrip = applyMovePendingPlaceToDay(trip, pendingId, toDayId);
+      const nextTrip = applyMovePendingPlaceToDay(
+        trip,
+        pendingId,
+        toDayId,
+        insertIndex,
+      );
       if (!nextTrip) return;
       await updateTrip(tripId, () => nextTrip);
       await mutateDayWithLegs(tripId, toDayId, (day) => day, {

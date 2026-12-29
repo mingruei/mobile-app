@@ -49,7 +49,11 @@ type TripDetailScreenProps = {
   onOpenDay: (dayId: string) => void;
   onAddDay: () => void;
   onRemovePendingPlace: (pendingId: string) => void;
-  onMovePendingPlaceToDay: (pendingId: string, dayId: string) => void;
+  onMovePendingPlaceToDay: (
+    pendingId: string,
+    dayId: string,
+    insertIndex?: number,
+  ) => void;
   /** Open day-assignment UI for a Google Maps shared list. */
   onOpenImportPlaces: (
     places: PlaceRef[],

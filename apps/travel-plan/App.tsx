@@ -263,8 +263,8 @@ function TravelPlanApp() {
         onRemovePendingPlace={(pendingId) =>
           void app.removePendingPlace(trip.id, pendingId)
         }
-        onMovePendingPlaceToDay={(pendingId, dayId) =>
-          void app.movePendingPlaceToDay(trip.id, pendingId, dayId)
+        onMovePendingPlaceToDay={(pendingId, dayId, insertIndex) =>
+          void app.movePendingPlaceToDay(trip.id, pendingId, dayId, insertIndex)
         }
         onOpenImportPlaces={(places, listName) =>
           app.setScreen({
@@ -438,6 +438,12 @@ function TravelPlanApp() {
           void app.setLegTravelMode(trip.id, day.id, legIndex, travelMode)
         }
         onRefreshLegs={(force) => void app.refreshLegsForDay(trip.id, day.id, force)}
+        onRemovePendingPlace={(pendingId) =>
+          void app.removePendingPlace(trip.id, pendingId)
+        }
+        onMovePendingPlaceToDay={(pendingId, dayId, insertIndex) =>
+          void app.movePendingPlaceToDay(trip.id, pendingId, dayId, insertIndex)
+        }
       />
     );
   } else if (app.ready && app.screen.name === 'returnFlight' && app.selectedTrip) {

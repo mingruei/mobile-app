@@ -10,36 +10,34 @@ import {
 import { colors, fonts } from '../theme';
 import { Text } from './typography';
 
-const DELETE_WIDTH = 88;
-const TRANSFER_BUTTON_WIDTH = 76;
-const TRANSFER_WIDTH = TRANSFER_BUTTON_WIDTH * 2;
-const DELETE_OPEN_THRESHOLD = DELETE_WIDTH * 0.45;
-
-export type StopSwipeSide = 'delete' | 'transfer';
+const ACTION_WIDTH = 76;
+const OPEN_THRESHOLD_RATIO = 0.45;
 
 type StopSwipeToDeleteProps = {
   stopId: string;
-  openSide: StopSwipeSide | null;
-  onOpen: (stopId: string, side: StopSwipeSide) => void;
+  isOpen: boolean;
+  onOpen: (stopId: string) => void;
   onClose: (stopId: string) => void;
   onDelete: (stopId: string) => void;
   onMove: (stopId: string) => void;
   onCopy?: (stopId: string) => void;
-  /** When false, right swipe only shows 移動 (default true). */
+  /** When false, left swipe shows 移動 and 刪除 (default true, also 複製). */
   showCopy?: boolean;
   children: ReactNode;
 };
 
-function openOffset(side: StopSwipeSide | null, transferWidth: number): number {
-  if (side === 'delete') return -DELETE_WIDTH;
-  if (side === 'transfer') return transferWidth;
-  return 0;
+function actionsWidth(showCopy: boolean): number {
+  return ACTION_WIDTH * (showCopy ? 3 : 2);
 }
 
-/** Left swipe: delete. Right swipe: move / copy to another day. */
+function openOffset(isOpen: boolean, width: number): number {
+  return isOpen ? -width : 0;
+}
+
+/** Left swipe reveals 移動 / 複製 / 刪除. Right swipe is unused. */
 export function StopSwipeToDelete({
   stopId,
-  openSide,
+  isOpen,
   onOpen,
   onClose,
   onDelete,
@@ -48,13 +46,13 @@ export function StopSwipeToDelete({
   showCopy = true,
   children,
 }: StopSwipeToDeleteProps) {
-  const transferWidth = showCopy ? TRANSFER_WIDTH : TRANSFER_BUTTON_WIDTH;
+  const width = actionsWidth(showCopy);
   const translateX = useRef(new Animated.Value(0)).current;
   const dragStartXRef = useRef(0);
-  const openSideRef = useRef(openSide);
-  openSideRef.current = openSide;
-  const transferWidthRef = useRef(transferWidth);
-  transferWidthRef.current = transferWidth;
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
+  const widthRef = useRef(width);
+  widthRef.current = width;
   const onOpenRef = useRef(onOpen);
   const onCloseRef = useRef(onClose);
   const onDeleteRef = useRef(onDelete);
@@ -82,8 +80,8 @@ export function StopSwipeToDelete({
   };
 
   useEffect(() => {
-    animateTo(openOffset(openSide, transferWidth));
-  }, [openSide, transferWidth]);
+    animateTo(openOffset(isOpen, width));
+  }, [isOpen, width]);
 
   const panResponder = useMemo(
     () =>
@@ -100,34 +98,27 @@ export function StopSwipeToDelete({
           });
         },
         onPanResponderMove: (_, gesture) => {
-          const width = transferWidthRef.current;
           const next = Math.min(
-            width,
-            Math.max(-DELETE_WIDTH, dragStartXRef.current + gesture.dx),
+            0,
+            Math.max(-widthRef.current, dragStartXRef.current + gesture.dx),
           );
           translateX.setValue(next);
         },
         onPanResponderRelease: (_, gesture) => {
-          const width = transferWidthRef.current;
-          const threshold = width * 0.45;
+          const openWidth = widthRef.current;
           const projected = dragStartXRef.current + gesture.dx;
-          const openDelete = projected < -DELETE_OPEN_THRESHOLD || gesture.vx < -0.35;
-          const openTransfer = projected > threshold || gesture.vx > 0.35;
-          if (openDelete && !openTransfer) {
-            onOpenRef.current(stopIdRef.current, 'delete');
-            animateTo(-DELETE_WIDTH);
-            return;
-          }
-          if (openTransfer && !openDelete) {
-            onOpenRef.current(stopIdRef.current, 'transfer');
-            animateTo(width);
+          const shouldOpen =
+            projected < -openWidth * OPEN_THRESHOLD_RATIO || gesture.vx < -0.35;
+          if (shouldOpen) {
+            onOpenRef.current(stopIdRef.current);
+            animateTo(-openWidth);
             return;
           }
           onCloseRef.current(stopIdRef.current);
           animateTo(0);
         },
         onPanResponderTerminate: () => {
-          animateTo(openOffset(openSideRef.current, transferWidthRef.current));
+          animateTo(openOffset(isOpenRef.current, widthRef.current));
         },
       }),
     [translateX],
@@ -135,7 +126,7 @@ export function StopSwipeToDelete({
 
   return (
     <View style={styles.wrap}>
-      <View style={styles.transferLayer} pointerEvents="box-none">
+      <View style={styles.actionLayer} pointerEvents="box-none">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="移動景點到其他日期"
@@ -154,8 +145,6 @@ export function StopSwipeToDelete({
             <Text style={styles.actionLabel}>複製</Text>
           </Pressable>
         ) : null}
-      </View>
-      <View style={styles.deleteLayer} pointerEvents="box-none">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="刪除景點"
@@ -182,31 +171,26 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     marginVertical: 4,
   },
-  transferLayer: {
+  actionLayer: {
     ...StyleSheet.absoluteFill,
     flexDirection: 'row',
     alignItems: 'stretch',
-    justifyContent: 'flex-start',
+    justifyContent: 'flex-end',
   },
   moveButton: {
-    width: TRANSFER_BUTTON_WIDTH,
+    width: ACTION_WIDTH,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.blue,
   },
   copyButton: {
-    width: TRANSFER_BUTTON_WIDTH,
+    width: ACTION_WIDTH,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.green,
   },
-  deleteLayer: {
-    ...StyleSheet.absoluteFill,
-    alignItems: 'flex-end',
-  },
   deleteButton: {
-    width: DELETE_WIDTH,
-    flex: 1,
+    width: ACTION_WIDTH,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.red,
@@ -217,7 +201,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   foreground: {
-    // Opaque so left/right action strips stay hidden until swiped.
+    // Opaque so action strips stay hidden until the row is swiped left.
     backgroundColor: colors.surface,
   },
 });

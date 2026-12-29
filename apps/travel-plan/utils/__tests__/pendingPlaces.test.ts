@@ -91,6 +91,31 @@ describe('pendingPlaces', () => {
     expect(next!.days[1]!.stops.map((s) => s.place.label)).toEqual(['Y']);
   });
 
+  it('movePendingPlaceToDay inserts at the chosen stop index', () => {
+    const trip = createTrip('測試');
+    trip.days = [
+      createTripDay('2026-11-23', {
+        stops: [
+          createDayStop(place('A', 43, 141)),
+          createDayStop(place('C', 43.2, 141.2)),
+        ],
+      }),
+    ];
+    const withPending = applyKmlPlaceAssignments(trip, [place('B', 43.1, 141.1)], [
+      'pending',
+    ]);
+    const pendingId = withPending.pendingPlaces[0]!.id;
+    const next = movePendingPlaceToDay(
+      withPending,
+      pendingId,
+      withPending.days[0]!.id,
+      1,
+    );
+    expect(next).not.toBeNull();
+    expect(next!.pendingPlaces).toEqual([]);
+    expect(next!.days[0]!.stops.map((s) => s.place.label)).toEqual(['A', 'B', 'C']);
+  });
+
   it('transferStopToPending moves or copies a day stop into pending', () => {
     const trip = createTrip('測試');
     const stop = createDayStop(place('Z', 43.1, 141.2), { dwellMinutes: 45, notes: '備註' });

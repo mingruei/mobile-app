@@ -104,6 +104,52 @@ describe('timeline', () => {
     expect(rows[4]).toMatchObject({ kind: 'stop', label: '飯店', isLodging: true });
   });
 
+  it('starts day 1 after round-trip arrival airport exit when later than pickup', () => {
+    const trip = createTrip('test');
+    trip.carRental.itineraryTravelMode = 'drive';
+    trip.carRental.pickupAt = '2026-11-20T10:00:00.000+08:00';
+    trip.carRental.pickupPlace = {
+      placeId: 'pickup',
+      label: '取車櫃台',
+      latitude: 35.55,
+      longitude: 139.78,
+    };
+    trip.flight.arrivalAirportCode = 'HND';
+    trip.flight.arrivalAt = '2026-11-20T14:00:00.000+08:00';
+    trip.returnFlight.departureAirportCode = 'HND';
+    trip.returnFlight.departureAt = '2026-11-22T18:00:00.000+08:00';
+    const sight = createDayStop(
+      { placeId: 's1', label: '景點', latitude: 35.68, longitude: 139.76 },
+      { dwellMinutes: 60 },
+    );
+    trip.days = [
+      createTripDay('2026-11-20', {
+        stops: [sight],
+        lodgingPlace: { placeId: 'h', label: '飯店', latitude: 35.68, longitude: 139.76 },
+        legs: [
+          {
+            durationSeconds: 900,
+            distanceMeters: 8000,
+            fetchedAt: '2026-11-01T00:00:00.000Z',
+          },
+          {
+            durationSeconds: 1200,
+            distanceMeters: 10000,
+            fetchedAt: '2026-11-01T00:00:00.000Z',
+          },
+        ],
+      }),
+      createTripDay('2026-11-21'),
+      createTripDay('2026-11-22'),
+    ];
+
+    const rows = buildDayTimeline(trip, trip.days[0]!.id);
+    expect(rows[0]).toMatchObject({ kind: 'stop', label: '取車櫃台', isDayStart: true });
+    if (rows[0]?.kind === 'stop') {
+      expect(formatStopTimeLabel(rows[0])).toBe('15:30');
+    }
+  });
+
   it('shows travel time from day-1 pickup straight to hotel check-in', () => {
     const trip = createTrip('test');
     trip.carRental.itineraryTravelMode = 'drive';

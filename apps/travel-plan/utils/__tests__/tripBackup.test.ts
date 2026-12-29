@@ -1,3 +1,4 @@
+import { exportTripsBackup } from '../tripBackup';
 import {
   buildTripBackupDocument,
   parseTripBackupJson,
@@ -14,6 +15,7 @@ describe('tripBackupFormat', () => {
     expect(document.trips).toHaveLength(2);
 
     const raw = serializeTripBackup(document);
+    expect(raw.includes('\n  ')).toBe(false);
     const parsed = parseTripBackupJson(raw);
     expect(parsed).toHaveLength(2);
     expect(parsed[0]?.title).toBe('北海道');
@@ -36,5 +38,17 @@ describe('tripBackupFormat', () => {
         }),
       ),
     ).toThrow(/不支援的備份版本/);
+  });
+});
+
+describe('exportTripsBackup', () => {
+  it('reports sharing after the JSON file is prepared', async () => {
+    const phases: string[] = [];
+    const result = await exportTripsBackup([createTrip('測試')], {
+      onProgress: (phase) => phases.push(phase),
+    });
+    expect(phases).toEqual(['preparing', 'sharing']);
+    expect(result.tripCount).toBe(1);
+    expect(result.fileName).toMatch(/^travel-plan-backup-.*\.json$/);
   });
 });

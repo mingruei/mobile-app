@@ -18,12 +18,14 @@ export function removePendingPlace(trip: Trip, pendingId: string): Trip {
 }
 
 /**
- * Move a pending place onto a day (append as sightseeing stop) and drop from pending.
+ * Move a pending place onto a day and drop from pending.
+ * `insertIndex` is the 0-based stop position; omit to append.
  */
 export function movePendingPlaceToDay(
   trip: Trip,
   pendingId: string,
   toDayId: string,
+  insertIndex?: number,
 ): Trip | null {
   const pendingPlaces = trip.pendingPlaces ?? [];
   const pending = pendingPlaces.find((item) => item.id === pendingId);
@@ -40,10 +42,16 @@ export function movePendingPlaceToDay(
   const days = trip.days.map((day, index) => {
     if (day.id !== toDayId) return day;
     const options = itineraryOptionsForDay(trip, index);
+    const nextStops = [...day.stops];
+    const at =
+      insertIndex == null
+        ? nextStops.length
+        : Math.max(0, Math.min(nextStops.length, Math.floor(insertIndex)));
+    nextStops.splice(at, 0, stop);
     return rebuildDayLegsPreservingModes(
       day,
       options,
-      { ...day, stops: [...day.stops, stop] },
+      { ...day, stops: nextStops },
       options,
       travelMode,
     );

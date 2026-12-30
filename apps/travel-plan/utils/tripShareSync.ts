@@ -13,6 +13,7 @@ import {
 } from './tripShareChecksum';
 import { parseTripShareChecksumFromInput } from './tripShareLink';
 import { buildTripMergeDiffs, type TripMergeDiffItem } from './tripMergeDiff';
+import { mergeTripsForSync } from './tripSync';
 import { parseTrips } from './tripStorage';
 
 /** Default share lifetime before checksum downloads stop working. */
@@ -252,6 +253,71 @@ export async function downloadTripShareDetails(
 export async function downloadTripShare(checksumInput: string): Promise<Trip> {
   const details = await downloadTripShareDetails(checksumInput);
   return details.trip;
+}
+
+export type DownloadedShareApplyAdded = {
+  status: 'added';
+  trip: Trip;
+  trips: Trip[];
+};
+
+export type DownloadedShareApplyUnchanged = {
+  status: 'unchanged';
+  trip: Trip;
+  trips: Trip[];
+};
+
+export type DownloadedShareApplyNeedsResolve = {
+  status: 'needs_resolve';
+  local: Trip;
+  remote: Trip;
+  diffs: TripMergeDiffItem[];
+  mode: 'pull';
+  remoteSource: TripShareRemoteSource;
+};
+
+export type DownloadedShareApplyResult =
+  | DownloadedShareApplyAdded
+  | DownloadedShareApplyUnchanged
+  | DownloadedShareApplyNeedsResolve;
+
+/**
+ * Apply a downloaded share without last-write-wins overwrite.
+ * First download adds the trip. Re-download of an existing local copy opens
+ * merge resolve when itinerary content differs.
+ */
+export function applyDownloadedTripShare(
+  localTrips: readonly Trip[],
+  details: DownloadedTripShare,
+): DownloadedShareApplyResult {
+  const remote = withShareRemoteId(details.trip, details.checksum);
+  const local = localTrips.find((trip) => trip.id === remote.id);
+  if (!local) {
+    return {
+      status: 'added',
+      trip: remote,
+      trips: mergeTripsForSync([...localTrips], [remote]),
+    };
+  }
+
+  const stampedLocal = withShareRemoteId(local, details.checksum);
+  const diffs = buildTripMergeDiffs(stampedLocal, remote);
+  if (diffs.length === 0) {
+    return {
+      status: 'unchanged',
+      trip: stampedLocal,
+      trips: localTrips.map((trip) => (trip.id === stampedLocal.id ? stampedLocal : trip)),
+    };
+  }
+
+  return {
+    status: 'needs_resolve',
+    local: stampedLocal,
+    remote,
+    diffs,
+    mode: 'pull',
+    remoteSource: details.remoteSource,
+  };
 }
 
 export type SharedTripSyncOk = {

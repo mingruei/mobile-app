@@ -36,7 +36,12 @@ describe('tripMergeDiff', () => {
     const diffs = buildTripMergeDiffs(local, remote);
     const ids = diffs.map((diff) => diff.id);
     expect(ids).toEqual(
-      expect.arrayContaining(['title', 'flight', 'day:0:stops', 'day:0:lodging']),
+      expect.arrayContaining([
+        'title',
+        'flight',
+        'day:2026-11-28:stops',
+        'day:2026-11-28:lodging',
+      ]),
     );
     expect(diffs.find((diff) => diff.id === 'title')?.localSummary).toContain('本機');
     expect(diffs.find((diff) => diff.id === 'flight')?.remoteSummary).toContain('CI101');
@@ -87,7 +92,7 @@ describe('tripMergeDiff', () => {
     ];
 
     const diff = buildTripMergeDiffs(local, remote).find(
-      (item) => item.id === 'day:0:stops',
+      (item) => item.id === 'day:2026-11-28:stops',
     );
     expect(diff).toBeTruthy();
     expect(diff?.localSummary).toContain('不同處');
@@ -122,5 +127,121 @@ describe('tripMergeDiff', () => {
     expect(merged.flight.flightNumber).toBe('NH800');
     expect(merged.carRental.company).toBe('本機車行');
     expect(merged.journeyActive).toBe(local.journeyActive);
+  });
+
+  it('matches shifted itineraries by calendar date instead of array index', () => {
+    const local = createTrip('本機');
+    local.startDate = '2026-11-20';
+    local.endDate = '2026-11-22';
+    local.days = [
+      createTripDay('2026-11-20', {
+        stops: [createDayStop(place('二十日景點', 35, 139))],
+      }),
+      createTripDay('2026-11-21', {
+        stops: [createDayStop(place('二十一日景點', 35.1, 139.1))],
+      }),
+      createTripDay('2026-11-22', {
+        stops: [createDayStop(place('二十二日景點', 35.2, 139.2))],
+      }),
+    ];
+
+    const remote = createTrip('雲端');
+    remote.id = local.id;
+    remote.startDate = '2026-11-21';
+    remote.endDate = '2026-11-23';
+    remote.days = [
+      createTripDay('2026-11-21', {
+        stops: [createDayStop(place('雲端二十一日', 36, 140))],
+      }),
+      createTripDay('2026-11-22', {
+        stops: [createDayStop(place('雲端二十二日', 36.1, 140.1))],
+      }),
+      createTripDay('2026-11-23', {
+        stops: [createDayStop(place('雲端二十三日', 36.2, 140.2))],
+      }),
+    ];
+
+    const diffs = buildTripMergeDiffs(local, remote);
+    expect(diffs.map((diff) => diff.id)).toEqual(
+      expect.arrayContaining([
+        'day:2026-11-20:whole',
+        'day:2026-11-21:stops',
+        'day:2026-11-23:whole',
+      ]),
+    );
+    expect(diffs.find((diff) => diff.id === 'day:2026-11-21:stops')?.localSummary).toContain(
+      '二十一日景點',
+    );
+    expect(diffs.find((diff) => diff.id === 'day:2026-11-21:stops')?.remoteSummary).toContain(
+      '雲端二十一日',
+    );
+
+    const choices = defaultMergeChoices(diffs, 'local');
+    choices['day:2026-11-21:meta'] = 'remote';
+    choices['day:2026-11-21:stops'] = 'local';
+    choices['day:2026-11-22:meta'] = 'remote';
+    choices['day:2026-11-22:stops'] = 'local';
+    choices['day:2026-11-23:whole'] = 'remote';
+
+    const merged = applyTripMergeChoices(local, remote, choices, 'local');
+    expect(merged.days.map((day) => day.date)).toEqual([
+      '2026-11-20',
+      '2026-11-21',
+      '2026-11-22',
+      '2026-11-23',
+    ]);
+    expect(merged.days[0]?.stops[0]?.place?.label).toBe('二十日景點');
+    expect(merged.days[1]?.stops[0]?.place?.label).toBe('二十一日景點');
+    expect(merged.days[2]?.stops[0]?.place?.label).toBe('二十二日景點');
+    expect(merged.days[3]?.stops[0]?.place?.label).toBe('雲端二十三日');
+    expect(merged.startDate).toBe('2026-11-20');
+    expect(merged.endDate).toBe('2026-11-23');
+  });
+
+  it('keeps local day content on the same date when only the cloud range is chosen', () => {
+    const local = createTrip('本機');
+    local.startDate = '2026-11-20';
+    local.endDate = '2026-11-22';
+    local.days = [
+      createTripDay('2026-11-20', {
+        stops: [createDayStop(place('二十日景點', 35, 139))],
+      }),
+      createTripDay('2026-11-21', {
+        stops: [createDayStop(place('二十一日景點', 35.1, 139.1))],
+      }),
+      createTripDay('2026-11-22', {
+        stops: [createDayStop(place('二十二日景點', 35.2, 139.2))],
+      }),
+    ];
+
+    const remote = createTrip('雲端');
+    remote.id = local.id;
+    remote.startDate = '2026-11-21';
+    remote.endDate = '2026-11-23';
+    remote.days = [
+      createTripDay('2026-11-21', {
+        stops: [createDayStop(place('雲端二十一日', 36, 140))],
+      }),
+      createTripDay('2026-11-22', {
+        stops: [createDayStop(place('雲端二十二日', 36.1, 140.1))],
+      }),
+      createTripDay('2026-11-23', {
+        stops: [createDayStop(place('雲端二十三日', 36.2, 140.2))],
+      }),
+    ];
+
+    const diffs = buildTripMergeDiffs(local, remote);
+    const choices = defaultMergeChoices(diffs, 'local');
+    choices.dates = 'remote';
+
+    const merged = applyTripMergeChoices(local, remote, choices, 'local');
+    expect(merged.days.find((day) => day.date === '2026-11-21')?.stops[0]?.place?.label).toBe(
+      '二十一日景點',
+    );
+    expect(merged.days.find((day) => day.date === '2026-11-20')?.stops[0]?.place?.label).toBe(
+      '二十日景點',
+    );
+    expect(merged.startDate).toBe('2026-11-20');
+    expect(merged.endDate).toBe('2026-11-23');
   });
 });

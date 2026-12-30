@@ -123,4 +123,65 @@ describe('tripMergeDiff', () => {
     expect(merged.carRental.company).toBe('本機車行');
     expect(merged.journeyActive).toBe(local.journeyActive);
   });
+
+  it('keeps cloud-only days when push defaults prefer local', () => {
+    const local = createTrip('本機');
+    local.days = [
+      createTripDay('2026-11-28', {
+        stops: [createDayStop(place('本機景點', 43, 141))],
+      }),
+    ];
+    local.startDate = '2026-11-28';
+    local.endDate = '2026-11-28';
+
+    const remote = createTrip('雲端');
+    remote.id = local.id;
+    remote.days = [
+      createTripDay('2026-11-28', {
+        stops: [createDayStop(place('本機景點', 43, 141))],
+      }),
+      createTripDay('2026-11-29', {
+        stops: [createDayStop(place('雲端加的一天', 43.1, 141.1))],
+        lodgingPlace: place('雲端飯店', 43.2, 141.2),
+      }),
+    ];
+    remote.startDate = '2026-11-28';
+    remote.endDate = '2026-11-29';
+
+    const diffs = buildTripMergeDiffs(local, remote);
+    expect(diffs.some((diff) => diff.id === 'day:1:whole')).toBe(true);
+
+    const choices = defaultMergeChoices(diffs, 'local', { local, remote });
+    expect(choices['day:1:whole']).toBe('remote');
+
+    const merged = applyTripMergeChoices(local, remote, choices, 'local');
+    expect(merged.days).toHaveLength(2);
+    expect(merged.days[1]?.date).toBe('2026-11-29');
+    expect(merged.days[1]?.stops[0]?.place?.label).toBe('雲端加的一天');
+    expect(merged.days[1]?.lodgingPlace?.label).toBe('雲端飯店');
+    expect(merged.endDate).toBe('2026-11-29');
+  });
+
+  it('keeps local-only days when pull defaults prefer remote', () => {
+    const local = createTrip('本機');
+    local.days = [
+      createTripDay('2026-11-28'),
+      createTripDay('2026-11-29', {
+        stops: [createDayStop(place('本機加的一天', 35, 139))],
+      }),
+    ];
+
+    const remote = createTrip('雲端');
+    remote.id = local.id;
+    remote.days = [createTripDay('2026-11-28')];
+
+    const diffs = buildTripMergeDiffs(local, remote);
+    const choices = defaultMergeChoices(diffs, 'remote', { local, remote });
+    expect(choices['day:1:whole']).toBe('local');
+
+    const merged = applyTripMergeChoices(local, remote, choices, 'remote');
+    expect(merged.days).toHaveLength(2);
+    expect(merged.days[1]?.stops[0]?.place?.label).toBe('本機加的一天');
+    expect(merged.endDate >= '2026-11-29').toBe(true);
+  });
 });

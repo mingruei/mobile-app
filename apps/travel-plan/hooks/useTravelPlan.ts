@@ -47,6 +47,7 @@ import {
   ensureDayLegs,
 } from '../utils/tripFactory';
 import { parseTrips, serializeTrips, TRIPS_STORAGE_KEY } from '../utils/tripStorage';
+import { createSerialMutationQueue } from '../utils/serialMutationQueue';
 import { refreshDayLegs } from '../utils/refreshDayLegs';
 import { isReturnDepartureDay } from '../utils/returnAirport';
 import { buildDayTimeline } from '../utils/timeline';
@@ -79,6 +80,7 @@ export function useTravelPlan() {
   /** Keep latest trips for sequential async writes (avoids stale-closure overwrites). */
   const tripsRef = useRef<Trip[]>(trips);
   tripsRef.current = trips;
+  const enqueueMutation = useRef(createSerialMutationQueue()).current;
   const [pendingTripMerge, setPendingTripMerge] = useState<{
     local: Trip;
     remote: Trip;
@@ -97,18 +99,22 @@ export function useTravelPlan() {
   /** Replace all local trips from a backup (used by Settings import). */
   const replaceAllTrips = useCallback(
     async (nextTrips: Trip[]) => {
-      await persist(nextTrips);
+      await enqueueMutation(async () => {
+        await persist(nextTrips);
+      });
       setScreen({ name: 'list' });
     },
-    [persist],
+    [enqueueMutation, persist],
   );
 
   /** Replace local trips without navigating away (used by cloud sync). */
   const replaceTripsData = useCallback(
     async (nextTrips: Trip[]) => {
-      await persist(nextTrips);
+      await enqueueMutation(async () => {
+        await persist(nextTrips);
+      });
     },
-    [persist],
+    [enqueueMutation, persist],
   );
 
   useEffect(() => {
@@ -181,19 +187,23 @@ export function useTravelPlan() {
       try {
         const { applyResolvedSharedTrip } = await import('../utils/tripShareSync');
         const finalTrip = await applyResolvedSharedTrip(merged, pending.mode);
-        const next = tripsRef.current.map((trip) =>
-          trip.id === finalTrip.id ? finalTrip : trip,
-        );
-        await persist(next);
+        await enqueueMutation(async () => {
+          const next = tripsRef.current.map((trip) =>
+            trip.id === finalTrip.id ? finalTrip : trip,
+          );
+          await persist(next);
+        });
       } catch {
-        const next = tripsRef.current.map((trip) =>
-          trip.id === merged.id ? merged : trip,
-        );
-        await persist(next);
+        await enqueueMutation(async () => {
+          const next = tripsRef.current.map((trip) =>
+            trip.id === merged.id ? merged : trip,
+          );
+          await persist(next);
+        });
       }
       setScreen({ name: 'trip', tripId: merged.id });
     },
-    [pendingTripMerge, persist],
+    [enqueueMutation, pendingTripMerge, persist],
   );
 
   const cancelPendingTripMerge = useCallback(() => {
@@ -223,16 +233,18 @@ export function useTravelPlan() {
         openTripMergeResolve(result);
         return 'needs_resolve';
       }
-      const next = tripsRef.current.map((trip) =>
-        trip.id === tripId ? result.trip : trip,
-      );
-      await persist(next);
+      await enqueueMutation(async () => {
+        const next = tripsRef.current.map((trip) =>
+          trip.id === tripId ? result.trip : trip,
+        );
+        await persist(next);
+      });
       return 'ok';
     },
-    [openTripMergeResolve, persist],
+    [enqueueMutation, openTripMergeResolve, persist],
   );
 
-  const updateTrip = useCallback(
+  const updateTripNow = useCallback(
     async (tripId: string, updater: (trip: Trip) => Trip) => {
       const next = tripsRef.current.map((trip) =>
         trip.id === tripId ? touch(updater(trip)) : trip,
@@ -240,6 +252,13 @@ export function useTravelPlan() {
       await persist(next);
     },
     [persist],
+  );
+
+  const updateTrip = useCallback(
+    async (tripId: string, updater: (trip: Trip) => Trip) => {
+      await enqueueMutation(() => updateTripNow(tripId, updater));
+    },
+    [enqueueMutation, updateTripNow],
   );
 
   /** Replace one trip document (e.g. after AI itinerary apply). */
@@ -250,24 +269,33 @@ export function useTravelPlan() {
     [updateTrip],
   );
 
-  const replaceDay = useCallback(
+  const replaceDayNow = useCallback(
     async (tripId: string, dayId: string, nextDay: TripDay) => {
-      await updateTrip(tripId, (trip) => ({
+      await updateTripNow(tripId, (trip) => ({
         ...trip,
         days: trip.days.map((day) => (day.id === dayId ? nextDay : day)),
       }));
     },
-    [updateTrip],
+    [updateTripNow],
+  );
+
+  const replaceDay = useCallback(
+    async (tripId: string, dayId: string, nextDay: TripDay) => {
+      await enqueueMutation(() => replaceDayNow(tripId, dayId, nextDay));
+    },
+    [enqueueMutation, replaceDayNow],
   );
 
   const createNewTrip = useCallback(async () => {
     const template = await loadPreTripChecklist();
     const trip = createTrip(undefined, { preTripChecklist: template });
-    const next = [trip, ...tripsRef.current];
-    await persist(next);
+    await enqueueMutation(async () => {
+      const next = [trip, ...tripsRef.current];
+      await persist(next);
+    });
     // New trips open the editor so the setup form is ready immediately.
     setScreen({ name: 'tripEdit', tripId: trip.id });
-  }, [persist]);
+  }, [enqueueMutation, persist]);
 
   const saveTripChecklist = useCallback(
     async (tripId: string, checklist: PreTripChecklist) => {
@@ -291,14 +319,16 @@ export function useTravelPlan() {
 
   const deleteTrip = useCallback(
     async (tripId: string) => {
-      const next = tripsRef.current.filter((trip) => trip.id !== tripId);
-      await persist(next);
+      await enqueueMutation(async () => {
+        const next = tripsRef.current.filter((trip) => trip.id !== tripId);
+        await persist(next);
+      });
       setScreen({ name: 'list' });
       void import('../utils/tripSync')
         .then(({ markTripDeletedRemote }) => markTripDeletedRemote(tripId))
         .catch(() => undefined);
     },
-    [persist],
+    [enqueueMutation, persist],
   );
 
   const saveTransfer = useCallback(
@@ -462,7 +492,7 @@ export function useTravelPlan() {
     [updateTrip],
   );
 
-  const mutateDayWithLegs = useCallback(
+  const mutateDayWithLegsNow = useCallback(
     async (
       tripId: string,
       dayId: string,
@@ -502,9 +532,26 @@ export function useTravelPlan() {
           setLegsLoading(false);
         }
       }
-      await replaceDay(tripId, dayId, nextDay);
+      await replaceDayNow(tripId, dayId, nextDay);
     },
-    [replaceDay],
+    [replaceDayNow],
+  );
+
+  const mutateDayWithLegs = useCallback(
+    async (
+      tripId: string,
+      dayId: string,
+      updater: (day: TripDay, itinerary: DayItineraryOptions) => TripDay,
+      options?: {
+        refreshLegs?: boolean;
+        force?: boolean;
+        startPlace?: DayItineraryOptions['startPlace'];
+        endPlace?: DayItineraryOptions['endPlace'];
+      },
+    ) => {
+      await enqueueMutation(() => mutateDayWithLegsNow(tripId, dayId, updater, options));
+    },
+    [enqueueMutation, mutateDayWithLegsNow],
   );
 
   const refreshLegsForDay = useCallback(
@@ -686,23 +733,25 @@ export function useTravelPlan() {
       mode: StopTransferMode,
     ) => {
       if (fromDayId === toDayId) return;
-      const trip = tripsRef.current.find((item) => item.id === tripId);
-      if (!trip) return;
-      const nextTrip = transferStopBetweenDays(trip, fromDayId, toDayId, stopId, mode);
-      if (!nextTrip) return;
+      await enqueueMutation(async () => {
+        const trip = tripsRef.current.find((item) => item.id === tripId);
+        if (!trip) return;
+        const nextTrip = transferStopBetweenDays(trip, fromDayId, toDayId, stopId, mode);
+        if (!nextTrip) return;
 
-      await updateTrip(tripId, () => nextTrip);
+        await updateTripNow(tripId, () => nextTrip);
 
-      await mutateDayWithLegs(tripId, fromDayId, (day) => day, {
-        refreshLegs: true,
-        force: false,
-      });
-      await mutateDayWithLegs(tripId, toDayId, (day) => day, {
-        refreshLegs: true,
-        force: false,
+        await mutateDayWithLegsNow(tripId, fromDayId, (day) => day, {
+          refreshLegs: true,
+          force: false,
+        });
+        await mutateDayWithLegsNow(tripId, toDayId, (day) => day, {
+          refreshLegs: true,
+          force: false,
+        });
       });
     },
-    [mutateDayWithLegs, updateTrip],
+    [enqueueMutation, mutateDayWithLegsNow, updateTripNow],
   );
 
   /** Move or copy a sightseeing stop into 備用地點 (pendingPlaces). */
@@ -713,21 +762,23 @@ export function useTravelPlan() {
       stopId: string,
       mode: StopTransferMode,
     ) => {
-      const trip = tripsRef.current.find((item) => item.id === tripId);
-      if (!trip) return;
-      const nextTrip = applyTransferStopToPending(trip, fromDayId, stopId, mode);
-      if (!nextTrip) return;
+      await enqueueMutation(async () => {
+        const trip = tripsRef.current.find((item) => item.id === tripId);
+        if (!trip) return;
+        const nextTrip = applyTransferStopToPending(trip, fromDayId, stopId, mode);
+        if (!nextTrip) return;
 
-      await updateTrip(tripId, () => nextTrip);
+        await updateTripNow(tripId, () => nextTrip);
 
-      if (mode === 'move') {
-        await mutateDayWithLegs(tripId, fromDayId, (day) => day, {
-          refreshLegs: true,
-          force: false,
-        });
-      }
+        if (mode === 'move') {
+          await mutateDayWithLegsNow(tripId, fromDayId, (day) => day, {
+            refreshLegs: true,
+            force: false,
+          });
+        }
+      });
     },
-    [mutateDayWithLegs, updateTrip],
+    [enqueueMutation, mutateDayWithLegsNow, updateTripNow],
   );
 
   const addPendingPlace = useCallback(
@@ -760,22 +811,24 @@ export function useTravelPlan() {
       toDayId: string,
       insertIndex?: number,
     ) => {
-      const trip = tripsRef.current.find((item) => item.id === tripId);
-      if (!trip) return;
-      const nextTrip = applyMovePendingPlaceToDay(
-        trip,
-        pendingId,
-        toDayId,
-        insertIndex,
-      );
-      if (!nextTrip) return;
-      await updateTrip(tripId, () => nextTrip);
-      await mutateDayWithLegs(tripId, toDayId, (day) => day, {
-        refreshLegs: true,
-        force: false,
+      await enqueueMutation(async () => {
+        const trip = tripsRef.current.find((item) => item.id === tripId);
+        if (!trip) return;
+        const nextTrip = applyMovePendingPlaceToDay(
+          trip,
+          pendingId,
+          toDayId,
+          insertIndex,
+        );
+        if (!nextTrip) return;
+        await updateTripNow(tripId, () => nextTrip);
+        await mutateDayWithLegsNow(tripId, toDayId, (day) => day, {
+          refreshLegs: true,
+          force: false,
+        });
       });
     },
-    [mutateDayWithLegs, updateTrip],
+    [enqueueMutation, mutateDayWithLegsNow, updateTripNow],
   );
 
   const setLegTravelMode = useCallback(
@@ -809,75 +862,77 @@ export function useTravelPlan() {
 
   const setLodgingPlace = useCallback(
     async (tripId: string, dayId: string, lodgingPlace: PlaceRef | null) => {
-      const trip = tripsRef.current.find((item) => item.id === tripId);
-      if (!trip) return;
-      const dayIndex = trip.days.findIndex((item) => item.id === dayId);
-      if (dayIndex < 0) return;
+      await enqueueMutation(async () => {
+        const trip = tripsRef.current.find((item) => item.id === tripId);
+        if (!trip) return;
+        const dayIndex = trip.days.findIndex((item) => item.id === dayId);
+        if (dayIndex < 0) return;
 
-      // Write lodging (+ invalidate next day's legs) in one persist so a follow-up
-      // refresh cannot clobber this day with a stale trips snapshot.
-      if (isReturnDepartureDay(trip, dayIndex)) {
-        // Last day with return flight ends at the airport — ignore lodging edits.
-        return;
-      }
+        // Write lodging (+ invalidate next day's legs) in one persist so a follow-up
+        // refresh cannot clobber this day with a stale trips snapshot.
+        if (isReturnDepartureDay(trip, dayIndex)) {
+          // Last day with return flight ends at the airport — ignore lodging edits.
+          return;
+        }
 
-      await updateTrip(tripId, (current) => ({
-        ...current,
-        days: current.days.map((day, index) => {
-          const travelMode = defaultLegTravelMode(current);
-          if (day.id === dayId) {
-            const nextOptions = itineraryOptionsForDay(
-              {
-                ...current,
-                days: current.days.map((item) =>
-                  item.id === dayId ? { ...item, lodgingPlace } : item,
-                ),
-              },
-              index,
-            );
-            return rebuildDayLegsPreservingModes(
-              day,
-              itineraryOptionsForDay(current, index),
-              { ...day, lodgingPlace },
-              nextOptions,
-              travelMode,
-            );
-          }
-          if (index === dayIndex + 1) {
-            const prevOptions = itineraryOptionsForDay(current, index);
-            const nextOptions = {
-              startPlace: lodgingPlace,
-              endPlace: dayEndPlace(current, index),
-            };
-            return rebuildDayLegsPreservingModes(
-              day,
-              prevOptions,
-              day,
-              nextOptions,
-              travelMode,
-            );
-          }
-          return day;
-        }),
-      }));
+        await updateTripNow(tripId, (current) => ({
+          ...current,
+          days: current.days.map((day, index) => {
+            const travelMode = defaultLegTravelMode(current);
+            if (day.id === dayId) {
+              const nextOptions = itineraryOptionsForDay(
+                {
+                  ...current,
+                  days: current.days.map((item) =>
+                    item.id === dayId ? { ...item, lodgingPlace } : item,
+                  ),
+                },
+                index,
+              );
+              return rebuildDayLegsPreservingModes(
+                day,
+                itineraryOptionsForDay(current, index),
+                { ...day, lodgingPlace },
+                nextOptions,
+                travelMode,
+              );
+            }
+            if (index === dayIndex + 1) {
+              const prevOptions = itineraryOptionsForDay(current, index);
+              const nextOptions = {
+                startPlace: lodgingPlace,
+                endPlace: dayEndPlace(current, index),
+              };
+              return rebuildDayLegsPreservingModes(
+                day,
+                prevOptions,
+                day,
+                nextOptions,
+                travelMode,
+              );
+            }
+            return day;
+          }),
+        }));
 
-      await mutateDayWithLegs(tripId, dayId, (day) => day, {
-        refreshLegs: true,
-        force: true,
-      });
-
-      const nextDay = tripsRef.current
-        .find((item) => item.id === tripId)
-        ?.days[dayIndex + 1];
-      if (nextDay) {
-        await mutateDayWithLegs(tripId, nextDay.id, (day) => day, {
+        await mutateDayWithLegsNow(tripId, dayId, (day) => day, {
           refreshLegs: true,
           force: true,
-          startPlace: lodgingPlace,
         });
-      }
+
+        const nextDay = tripsRef.current
+          .find((item) => item.id === tripId)
+          ?.days[dayIndex + 1];
+        if (nextDay) {
+          await mutateDayWithLegsNow(tripId, nextDay.id, (day) => day, {
+            refreshLegs: true,
+            force: true,
+            startPlace: lodgingPlace,
+          });
+        }
+      });
     },
-    [mutateDayWithLegs, updateTrip],
+    [enqueueMutation, mutateDayWithLegsNow, updateTripNow],
   );
 
   const setStopDwell = useCallback(
